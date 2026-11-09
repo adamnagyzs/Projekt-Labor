@@ -109,6 +109,10 @@ services:
       AUTH_MODE: ${AUTH_MODE:-local}
       JWT_SECRET: ${JWT_SECRET:-}
       GOTRUE_URL: ${GOTRUE_URL:-}
+      # AUTH_MODE=local mellett a belépés ezekkel megy; nélkülük a konténeres szerverre
+      # senki nem tud bejelentkezni.
+      DEMO_USER_EMAIL: ${DEMO_USER_EMAIL:-}
+      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-}
       SNAPSHOT_DIR: /snapshots
     ports:
       # Csak localhost, mint az adatbázisnál.
@@ -133,6 +137,8 @@ services:
       AUTH_MODE: ${AUTH_MODE:-local}
       JWT_SECRET: ${JWT_SECRET:-}
       GOTRUE_URL: ${GOTRUE_URL:-}
+      DEMO_USER_EMAIL: ${DEMO_USER_EMAIL:-}
+      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-}
     # A migrációt nem futtatja: a pillanatkép-adatbázist az élő szerver hozza létre és tölti.
     command: ["uvicorn", "leltariv_server.main:app", "--host", "0.0.0.0", "--port", "8000"]
     ports:

@@ -62,6 +62,19 @@ def viewer_url(live_url: str | URL) -> URL:
     return snapshot_url(live_url).update_query_dict({"target_session_attrs": "prefer-standby"})
 
 
+def is_missing_database(error: BaseException) -> bool:
+    """A hiba azt jelenti-e, hogy a kért adatbázis nem létezik (a pillanatkép még nem készült el).
+
+    Kapcsolódáskor a psycopg nem ad SQLSTATE-et (a 3D000 csak lekérdezés közben jönne), ezért
+    a szerver üzenetét is nézzük; több hostnál mindegyik ugyanezt mondja.
+    """
+    original = getattr(error, "orig", error)
+    if getattr(original, "sqlstate", None) == "3D000":
+        return True
+    message = str(original)
+    return "database" in message and "does not exist" in message
+
+
 def _maintenance_engine(url: URL) -> Engine:
     """Kapcsolat a `postgres` adatbázishoz; a CREATE DATABASE csak tranzakción kívül megy."""
     return create_engine(url.set(database="postgres"), isolation_level="AUTOCOMMIT")

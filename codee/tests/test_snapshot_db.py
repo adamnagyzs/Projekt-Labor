@@ -63,6 +63,20 @@ def test_write_on_read_only_instance_is_a_clear_409() -> None:
     assert READ_ONLY_DETAIL.encode() in response.body
 
 
+#: a psycopg pontos üzenete két hostnál, ha az adatbázis nem létezik; SQLSTATE nincs mellette
+MISSING_DB_MESSAGE = (
+    'connection failed: connection to server at "127.0.0.1", port 5433 failed: FATAL:  '
+    'database "leltariv_snapshot" does not exist\nMultiple connection attempts failed.'
+)
+
+
+def test_missing_snapshot_database_is_recognised_without_sqlstate() -> None:
+    error = DBAPIError("connect", None, Exception(MISSING_DB_MESSAGE))  # type: ignore[arg-type]
+    assert snapshot_db.is_missing_database(error)
+    other = DBAPIError("connect", None, Exception("connection refused"))  # type: ignore[arg-type]
+    assert not snapshot_db.is_missing_database(other)
+
+
 @pytest.fixture
 def clean_snapshot_db(monkeypatch: pytest.MonkeyPatch) -> Generator[str, None, None]:
     assert TEST_DATABASE_URL is not None

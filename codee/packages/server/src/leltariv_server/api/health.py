@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException, status
 from leltariv_infrastructure.db.session import READ_ONLY, engine
+from leltariv_infrastructure.db.snapshot_db import is_missing_database
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -23,6 +24,9 @@ def health() -> dict[str, str]:
         with engine.connect() as connection:
             standby = connection.scalar(text("SELECT pg_is_in_recovery()"))
     except SQLAlchemyError as error:
+        if READ_ONLY and is_missing_database(error):
+            # A néző él, csak még nincs mit mutatnia: ez nem hiba, a konténer legyen egészséges.
+            return {"status": "ok", "database": "nincs még rögzítés", "mode": "read_only"}
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Az adatbázis nem érhető el.",

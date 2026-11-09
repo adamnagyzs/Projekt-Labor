@@ -30,7 +30,7 @@ def sql(service: str, query: str) -> str | None:
     result = subprocess.run(
         ["docker", "exec", container(service), "psql", "-U", USER, "-d", "postgres", "-Atc", query],
         capture_output=True,
-        text=True,
+        encoding="utf-8",  # a psql a konténerben UTF-8-at ír, nem a Windows kódlapját
     )
     return result.stdout.strip() if result.returncode == 0 else None
 
@@ -62,6 +62,15 @@ def allapot() -> None:
             " FROM pg_stat_replication",
         )
         print(f"\nReplikáció a(z) {primaries[0]} felől: {lag or 'nincs csatlakozott standby'}")
+        standby = next((s for s, state in current.items() if state == "standby"), None)
+        if not lag and standby is not None:
+            # A standby fut, de nem kapcsolódik: legtöbbször túl sokáig állt, és a primary
+            # közben eldobta a hiányzó WAL-t (wal_keep_size). Ebből nem jön vissza magától.
+            print(
+                f"FIGYELEM: a(z) {standby} fut, de nem követi a primaryt. Ha a naplójában "
+                "„has already been removed” áll, túl sokáig állt; építsd újra:\n"
+                f"  uv run python scripts/replika.py ujraepit {standby}"
+            )
 
 
 def atallas() -> None:
@@ -113,4 +122,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    # Csövön vagy fájlba irányítva a Windows a régi kódlapot használná, és az ékezetek
+    # összekeverednének; a konzolablakban ez nem változtat semmit.
+    sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
     main()

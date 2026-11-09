@@ -3,6 +3,7 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from leltariv_infrastructure.db.session import READ_ONLY
+from leltariv_infrastructure.db.snapshot_db import is_missing_database
 from sqlalchemy.exc import DBAPIError
 
 from leltariv_server.api.asset_types import router as asset_types_router
@@ -22,8 +23,6 @@ from leltariv_server.dependencies import READ_ONLY_DETAIL
 
 #: a Postgres hibakódja, ha csak olvasható tranzakcióban írnának
 READ_ONLY_SQLSTATE = "25006"
-#: ... és ha a kért adatbázis nem létezik (a pillanatkép még nem készült el)
-MISSING_DATABASE_SQLSTATE = "3D000"
 
 app = FastAPI(
     title="Leltárív API",
@@ -49,10 +48,9 @@ app.include_router(statuses_router)
 @app.exception_handler(DBAPIError)
 async def database_error(_request: Request, exc: DBAPIError) -> JSONResponse:
     """A csak olvasható példányon az írás érthető 409, nem 500; minden más hiba marad 500."""
-    sqlstate = getattr(exc.orig, "sqlstate", None)
-    if sqlstate == READ_ONLY_SQLSTATE:
+    if getattr(exc.orig, "sqlstate", None) == READ_ONLY_SQLSTATE:
         return JSONResponse(status_code=409, content={"detail": READ_ONLY_DETAIL})
-    if READ_ONLY and sqlstate == MISSING_DATABASE_SQLSTATE:
+    if READ_ONLY and is_missing_database(exc):
         return JSONResponse(
             status_code=503,
             content={
