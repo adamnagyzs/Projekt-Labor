@@ -199,9 +199,9 @@ class MainWindow(QMainWindow):
         h_layout.addWidget(self.nav_list)
 
         v_layout = QVBoxLayout()
-        header_label = QLabel(f"Bejelentkezve: {user_name} ({role})")
-        header_label.setAlignment(Qt.AlignmentFlag.AlignRight)
-        v_layout.addWidget(header_label)
+        self.header_label = QLabel(f"Bejelentkezve: {user_name} ({role})")
+        self.header_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        v_layout.addWidget(self.header_label)
 
         self.stack = QStackedWidget()
         self.asset_page = self.create_asset_page()
@@ -231,6 +231,14 @@ class MainWindow(QMainWindow):
 
         self.load_zones()
         self.load_metadata()
+
+    def mark_read_only(self) -> None:
+        """A rögzített pillanatképet nézzük: feltűnően jelezzük, hogy ez nem az élő adat."""
+        self.setWindowTitle("Leltárív Kliens — RÖGZÍTETT PILLANATKÉP (csak olvasható)")
+        self.header_label.setText(
+            "RÖGZÍTETT PILLANATKÉP, csak olvasható · " + self.header_label.text()
+        )
+        self.header_label.setStyleSheet("color: #b03a2e; font-weight: bold;")
 
     def on_nav_changed(self, i: int):
         # 1 Eszközök, 2 Leltározás, 3 Helyiségek, 4 Összehasonlítás, 6 Adminisztráció; a többi 0
@@ -531,6 +539,8 @@ def main():
             continue
 
         window = MainWindow(api, resp.access_token, resp.display_name, resp.role)
+        if api.is_read_only():
+            window.mark_read_only()
         window.show()
         sys.exit(app.exec())
 

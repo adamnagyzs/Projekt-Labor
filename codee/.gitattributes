@@ -1,0 +1,3 @@
+# A docker/ fájljai Linux-konténerbe kerülnek: Windowson is LF sorvéggel kell maradniuk,
+# különben a sh a CRLF miatt nem futtatja a pg-start.sh-t.
+docker/* text eol=lf

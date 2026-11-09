@@ -28,6 +28,18 @@ class SnapshotCreate(BaseModel):
     label: str | None = Field(default=None, max_length=40)
 
 
+class SnapshotDbOut(BaseModel):
+    """A rögzített pillanatkép-adatbázis: mikor és miből készült a legutóbbi másolat."""
+
+    #: az adatbázis neve; a csak olvasható szerverpéldány erre kapcsolódik
+    database: str
+    fixed_at: datetime
+    #: „kézi rögzítés”, vagy „import előtt (fájlnév)”
+    label: str | None = None
+    #: az összes tábla sorainak száma a másolatban
+    rows: int
+
+
 class RestoreResult(BaseModel):
     file_name: str
     #: táblánként a visszatöltött sorok száma

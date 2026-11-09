@@ -8,31 +8,74 @@
 # Indítás:  docker compose up -d
 #           docker compose --profile szerver up -d --build   (a szerver is konténerben)
 # Állapot:  docker compose ps
+#           uv run python scripts/replika.py allapot        (ki a primary, mennyi a késés)
 # Leállás:  docker compose down          (az adat megmarad)
 #           docker compose down -v       (az adat is törlődik)
+#
+# Két adatbázis-konténer fut: a db és a db-replica. Egyszerre az egyik primary (írható), a
+# másik hot standby, amely streaming replicationnel követi. Az első induláskor a db lesz a
+# primary, a replika tőle klónozza magát. A szerver mindkettőt ismeri, és mindig az írhatóhoz
+# kapcsolódik (target_session_attrs=read-write), így átállás után is megtalálja a primaryt.
+# Átállás és visszaépítés: scripts/replika.py, a lépések a SETUP.md-ben.
 
 name: leltariv
 
+# A két adatbázis-konténer közös beállításai; csak a nevük, a portjuk és a társuk más.
+x-db: &db
+  image: postgres:17
+  restart: unless-stopped
+  # sh-val indítjuk: Windowsról csatolt fájlon a futtatási jog nem megbízható.
+  entrypoint: ["sh", "/leltariv/pg-start.sh"]
+  command:
+    - postgres
+    - -c
+    - hba_file=/leltariv/pg_hba.conf
+    # A replika ennyi WAL-t tud behozni, ha egy ideig nem futott; replikációs slot nélkül
+    # a primary lemeze akkor sem telik meg, ha a replika végleg leáll.
+    - -c
+    - wal_keep_size=256MB
+  environment: &db-env
+    POSTGRES_DB: ${POSTGRES_DB:-leltariv}
+    POSTGRES_USER: ${POSTGRES_USER:-postgres}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-leltar2026}
+  healthcheck:
+    test:
+      ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-leltariv}"]
+    interval: 5s
+    timeout: 5s
+    retries: 12
+
 services:
   db:
-    image: postgres:17
+    <<: *db
     container_name: leltariv-db
-    restart: unless-stopped
+    hostname: db
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-leltariv}
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-leltar2026}
+      <<: *db-env
+      PEER_HOST: db-replica
+      # Friss telepítésnél a replika még nem fut: nem várunk rá, a db lesz a primary.
+      PEER_WAIT: "0"
     ports:
       # Csak localhost: a Wi-Fi-ről / hálózatról ne legyen elérhető az adatbázis.
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - db-data:/var/lib/postgresql/data
-    healthcheck:
-      test:
-        ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-leltariv}"]
-      interval: 5s
-      timeout: 5s
-      retries: 12
+      - ./docker:/leltariv:ro
+
+  db-replica:
+    <<: *db
+    container_name: leltariv-db-replica
+    hostname: db-replica
+    environment:
+      <<: *db-env
+      PEER_HOST: db
+      # Az első induláskor megvárja, hogy a db fogadjon, és tőle klónoz.
+      PEER_WAIT: "60"
+    ports:
+      - "127.0.0.1:${POSTGRES_REPLICA_PORT:-5433}:5432"
+    volumes:
+      - db-replica-data:/var/lib/postgresql/data
+      - ./docker:/leltariv:ro
 
   pgadmin:
     image: dpage/pgadmin4:latest
@@ -46,9 +89,8 @@ services:
     ports:
       # Csak localhost: desktop módban a pgAdmin nem kér belépést.
       - "127.0.0.1:${PGADMIN_PORT:-5050}:80"
-    depends_on:
-      db:
-        condition: service_healthy
+    # Nem függ a db-től: átállás után a db leállva marad, a pgAdmin akkor is induljon el,
+    # és a replikára (db-replica) is rá lehessen kapcsolódni belőle.
     volumes:
       - pgadmin-data:/var/lib/pgadmin
 
@@ -61,8 +103,9 @@ services:
     container_name: leltariv-server
     restart: unless-stopped
     environment:
-      # A konténerek hálózatán az adatbázis neve `db`, a portja a belső 5432.
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-leltar2026}@db:5432/${POSTGRES_DB:-leltariv}
+      # A konténerek hálózatán a két adatbázis `db` és `db-replica`, a belső 5432-es porton.
+      # A szerver sorban próbálja őket, és az írhatóhoz kapcsolódik.
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-leltar2026}@/${POSTGRES_DB:-leltariv}?host=db:5432&host=db-replica:5432&target_session_attrs=read-write&connect_timeout=3
       AUTH_MODE: ${AUTH_MODE:-local}
       JWT_SECRET: ${JWT_SECRET:-}
       GOTRUE_URL: ${GOTRUE_URL:-}
@@ -74,10 +117,30 @@ services:
       # A pillanatképek a gazdagép codee/snapshots mappájába kerülnek, ugyanoda, ahova a
       # helyben futó szerver is menti őket.
       - ./snapshots:/snapshots
+
+  # Ugyanaz a szerver, a rögzített pillanatkép-adatbázison, csak olvasható módban. A kliens
+  # bejelentkező ablakában a 8001-es címet megadva a régi állapot nézhető, az élő mellett.
+  # Az olvasást a standbyról kéri, ha az fut (prefer-standby): így a replika dolgozik is.
+  server-snapshot:
+    profiles: ["szerver"]
+    image: leltariv-server
+    container_name: leltariv-server-snapshot
+    restart: unless-stopped
+    environment:
+      # Az élő adatbázis címe: a szerver ebből vezeti le a pillanatkép-adatbázisét (_snapshot).
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-leltar2026}@/${POSTGRES_DB:-leltariv}?host=db:5432&host=db-replica:5432&target_session_attrs=prefer-standby&connect_timeout=3
+      SNAPSHOT_VIEW: "true"
+      AUTH_MODE: ${AUTH_MODE:-local}
+      JWT_SECRET: ${JWT_SECRET:-}
+      GOTRUE_URL: ${GOTRUE_URL:-}
+    # A migrációt nem futtatja: a pillanatkép-adatbázist az élő szerver hozza létre és tölti.
+    command: ["uvicorn", "leltariv_server.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "127.0.0.1:${SNAPSHOT_SERVER_PORT:-8001}:8000"
     depends_on:
-      db:
-        condition: service_healthy
+      - server
 
 volumes:
   db-data:
+  db-replica-data:
   pgadmin-data:

@@ -131,17 +131,82 @@ ezért a kettő közül egyszerre csak egy fusson. A konténeres szerver leáll�
 docker compose --profile szerver stop server
 ```
 
-A pillanatképek ilyenkor is a `codee/snapshots` mappába kerülnek.
+A pillanatképek ilyenkor is a `codee/snapshots` mappába kerülnek. A profil a csak olvasható
+pillanatkép-szervert (`server-snapshot`, 8001) is elindítja; leállítása:
+`docker compose --profile szerver stop server server-snapshot`.
+
+### Két adatbázis: primary és replika (11. alkalomtól)
+
+Két adatbázis-konténer fut, a `db` és a `db-replica`. Egyszerre az egyik **primary** (írható), a
+másik **hot standby**: streaming replicationnel, másodpercen belül követi a primaryt, és csak
+olvasható. Az első induláskor a `db` lesz a primary, a replika tőle klónozza magát. A szerver
+mindkettőt ismeri (`.env` → `DATABASE_URL`, két `host=`), és mindig az írhatóhoz kapcsolódik.
+
+**Meglévő gépen egyszer:** a `.env` `DATABASE_URL`-jét írd át a `.env.example` szerinti, két
+hostos alakra, a `connect_timeout=3`-mal együtt. A régi, egy hostos cím is működik, de átállás
+után nem találja meg az új primaryt. A `connect_timeout` nélkül pedig a szerver átálláskor
+percekig vár a leállított konténerre, mielőtt a másikat megpróbálná.
+
+```bash
+uv run python scripts/replika.py allapot
+```
+
+Kiírja, melyik a primary és melyik a standby, és mennyi a replikáció késése.
+
+**Átállás (a primary kiesésének bemutatása):**
+
+```bash
+uv run python scripts/replika.py atallas
+```
+
+Leállítja a primaryt, és a standbyt előlépteti írhatóvá. A szerver a következő kérésnél már az
+új primaryhez kapcsolódik; a `/health` válaszában a `database_role` mutatja, melyikhez.
+
+**Visszaépítés:** átállás után a régi primary nem indul el újra írhatóként, mert akkor két írható
+adatbázis lenne (a `docker/pg-start.sh` megakadályozza). Az indító és a `docker compose up` ilyenkor
+hibát ad. Standbyként kell újraépíteni, a mostani primary másolataként:
+
+```bash
+uv run python scripts/replika.py ujraepit db
+```
+
+Ez a `db` adatkötetét **törli**, és a mostani primaryről klónozza újra; csak akkor fut le, ha a
+társa primaryként él, és rákérdez. Utána a szerepek felcserélődnek (a `db-replica` a primary). Ez
+így marad, a programot nem zavarja; ha mégis vissza akarod cserélni, `atallas`, majd
+`ujraepit db-replica`.
+
+**Amit ez nem tud:** mindkét konténer ugyanazon a gépen fut, tehát a gép kiesése ellen nem véd.
+Az átállás kézi (automatikus átálláshoz Patroni vagy repmgr kellene). És a replika a rossz adat
+ellen sem véd: egy hibás import azonnal a standbyra is átmegy. Arra való a pillanatkép-adatbázis.
+
+### A rögzített pillanatkép-adatbázis
+
+Az élő adatbázis mellett van egy `leltariv_snapshot` adatbázis is (ugyanabban a Postgresben, így a
+replika azt is követi). Ez az élő állapot **rögzített másolata**, és csak két esetben változik:
+
+- az **Adminisztráció** oldalon a **Pillanatkép rögzítése** gombra;
+- **minden sikeres import előtt** magától, az import előtti állapottal. A hibás fájl nem írja felül.
+
+Így egy új import után is megvan, mi volt előtte. A rögzített állapot a klienssel nézhető meg:
+bejelentkezéskor a szerver címe legyen `http://127.0.0.1:8001`. Ez ugyanaz a szerver, a
+pillanatkép-adatbázison, csak olvasható módban (`SNAPSHOT_VIEW=true`): az ablak címe és a fejléc
+jelzi, és minden írási kísérletre 409-et ad. Az indító a 8001-est magától elindítja. Az olvasást
+a standbyról kéri, ha az fut (`target_session_attrs=prefer-standby` a konténeres változatban).
+
+A pillanatkép-fájlok (`codee/snapshots`) ettől függetlenül megmaradnak: azokból bármelyik korábbi
+állapot visszatölthető, a pillanatkép-adatbázisban mindig csak a legutóbbi rögzítés van.
 
 ## 4. Címek és portok
 
 | Cím | Mi |
 |---|---|
 | <http://127.0.0.1:8000/docs> | a szerver Swagger-felülete, itt minden végpont kipróbálható |
-| <http://127.0.0.1:8000/health> | `{"status":"ok","database":"ok"}`, ha a szerver és az adatbázis is él |
-| <http://127.0.0.1:5050> | pgAdmin; az adatbázishoz a host `leltariv-db`, port `5432`, a jelszó a `.env` `POSTGRES_PASSWORD`-je |
+| <http://127.0.0.1:8000/health> | `"status": "ok"`, ha a szerver és az adatbázis is él; `database_role`: primaryhez vagy standbyhoz kapcsolódott |
+| <http://127.0.0.1:8001> | a rögzített pillanatkép, csak olvasható (a kliens bejelentkező ablakába) |
+| <http://127.0.0.1:5050> | pgAdmin; a primary host `leltariv-db`, a replika `leltariv-db-replica`, port `5432`, a jelszó a `.env` `POSTGRES_PASSWORD`-je |
 
-A portok csak a saját gépről érhetők el (8000 szerver, 5432 PostgreSQL, 5050 pgAdmin).
+A portok csak a saját gépről érhetők el (8000 szerver, 8001 pillanatkép-szerver, 5432 primary,
+5433 replika, 5050 pgAdmin).
 
 ## 5. Tiszta adatbázis (például bemutató előtt)
 
@@ -194,6 +259,8 @@ végén mindent visszagörgetnek.
 | „A szerver nem válaszolt időben”, vagy a 8000-es port foglalt | egy korábbi szerver még fut | lent |
 | a pgAdmin konténer újraindul körbe | `.local` végű `PGADMIN_EMAIL` | maradjon a mintabeli `admin@leltariv.hu` |
 | az 5432-es port foglalt | fut egy helyi PostgreSQL | a `.env`-ben `POSTGRES_PORT` és a `DATABASE_URL` portja legyen ugyanaz a szabad port |
+| `leltariv-db` újraindul körbe, a naplóban „már primary, ez a konténer nem indulhat el írhatóként” | átállás után a replika a primary | `uv run python scripts/replika.py ujraepit db` (3. pont, Két adatbázis) |
+| a 8001-es címen bejelentkezve „Még nincs rögzített pillanatkép” | még nem volt rögzítés és import | az élőben (8000) Adminisztráció → Pillanatkép rögzítése |
 
 A 8000-es portot foglaló folyamat leállítása (PowerShell):
 

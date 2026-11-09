@@ -1,4 +1,9 @@
-from fastapi import FastAPI
+import logging
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from leltariv_infrastructure.db.session import READ_ONLY
+from sqlalchemy.exc import DBAPIError
 
 from leltariv_server.api.asset_types import router as asset_types_router
 from leltariv_server.api.assets import router as assets_router
@@ -13,6 +18,12 @@ from leltariv_server.api.rooms import router as rooms_router
 from leltariv_server.api.snapshots import router as snapshots_router
 from leltariv_server.api.statuses import router as statuses_router
 from leltariv_server.api.zones import router as zones_router
+from leltariv_server.dependencies import READ_ONLY_DETAIL
+
+#: a Postgres hibakódja, ha csak olvasható tranzakcióban írnának
+READ_ONLY_SQLSTATE = "25006"
+#: ... és ha a kért adatbázis nem létezik (a pillanatkép még nem készült el)
+MISSING_DATABASE_SQLSTATE = "3D000"
 
 app = FastAPI(
     title="Leltárív API",
@@ -33,3 +44,21 @@ app.include_router(snapshots_router)
 app.include_router(periods_router)
 app.include_router(history_router)
 app.include_router(statuses_router)
+
+
+@app.exception_handler(DBAPIError)
+async def database_error(_request: Request, exc: DBAPIError) -> JSONResponse:
+    """A csak olvasható példányon az írás érthető 409, nem 500; minden más hiba marad 500."""
+    sqlstate = getattr(exc.orig, "sqlstate", None)
+    if sqlstate == READ_ONLY_SQLSTATE:
+        return JSONResponse(status_code=409, content={"detail": READ_ONLY_DETAIL})
+    if READ_ONLY and sqlstate == MISSING_DATABASE_SQLSTATE:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "Még nincs rögzített pillanatkép. Az élő adatbázishoz bejelentkezve, "
+                "az Adminisztráció oldalon rögzíthető; import előtt magától is elkészül."
+            },
+        )
+    logging.getLogger("uvicorn.error").error("Adatbázishiba", exc_info=exc)
+    return JSONResponse(status_code=500, content={"detail": "Belső adatbázishiba."})
