@@ -8,16 +8,14 @@ import jwt
 from dotenv import load_dotenv
 from fastapi import HTTPException, status
 from leltariv_infrastructure.db.models import AppUser
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+
+from leltariv_server.services.passwords import verify_password
 
 load_dotenv()
 
 JWT_ALGORITHM = "HS256"
-
-
-def get_auth_mode() -> str:
-    return os.environ.get("AUTH_MODE", "local")
 
 
 def required_env(name: str) -> str:
@@ -82,70 +80,33 @@ def get_current_user(
     return user
 
 
-def local_login(email: str, password: str, session: Session) -> tuple[str, str, AppUser]:
-    """Lokális demólogin a .env-ben rögzített felhasználóval.
-
-    Tudatosan ideiglenes megoldás, és a védésen így is kell elmondani. A jelszót itt
-    nem az adatbázis tárolja hashelve, hanem a `.env` nyílt szövegként, mert az
-    `app_user` táblának ebben a mérföldkőben még nincs e-mail és jelszóhash oszlopa.
-    Egyetlen demófelhasználó van, és az ADMIN szerepkörű seed-felhasználóra képződik le.
-
-    A következő mérföldkő két lépése: az `app_user` kiegészítése e-maillel és bcrypt
-    jelszóhashsel (a `bcrypt` csomaggal közvetlenül: a `passlib` a bcrypt 5-tel már el sem
-    indul), majd átállás GoTrue-ra
-    `AUTH_MODE=gotrue` mellett. A kliens felé egyik sem látszik: a `LoginResponse`
-    formátuma mindhárom esetben ugyanaz.
-    """
-    if get_auth_mode() != "local":
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="A local hitelesítés nincs engedélyezve.",
-        )
-
-    demo_email = required_env("DEMO_USER_EMAIL")
-    demo_password = required_env("DEMO_USER_PASSWORD")
-
-    if email != demo_email or password != demo_password:
+def login(email: str, password: str, session: Session) -> tuple[str, str, AppUser]:
+    user = session.scalar(select(AppUser).where(func.lower(AppUser.email) == email.strip().lower()))
+    if (
+        user is None
+        or user.password_hash is None
+        or not verify_password(password, user.password_hash)
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Hibás e-mail-cím vagy jelszó.",
         )
-
-    user = session.scalar(
-        select(AppUser).where(
-            AppUser.role == "ADMIN",
-            AppUser.is_active.is_(True),
-        )
-    )
-    if user is None:
+    if not user.is_active:
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="A seed admin felhasználó nem található.",
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="A felhasználó le van tiltva.",
         )
 
     now = datetime.now(UTC)
-    expires_at = now + timedelta(hours=1)
-    payload = {
-        "sub": str(user.id),
-        "role": user.role,
-        "iat": now,
-        "exp": expires_at,
-    }
-
+    secret = required_env("JWT_SECRET")
     access_token = jwt.encode(  # type: ignore[reportUnknownMemberType]
-        payload,
-        required_env("JWT_SECRET"),
+        {"sub": str(user.id), "role": user.role, "iat": now, "exp": now + timedelta(hours=1)},
+        secret,
         algorithm=JWT_ALGORITHM,
     )
     refresh_token = jwt.encode(  # type: ignore[reportUnknownMemberType]
-        {
-            "sub": str(user.id),
-            "type": "refresh",
-            "iat": now,
-            "exp": now + timedelta(days=7),
-        },
-        required_env("JWT_SECRET"),
+        {"sub": str(user.id), "type": "refresh", "iat": now, "exp": now + timedelta(days=7)},
+        secret,
         algorithm=JWT_ALGORITHM,
     )
-
     return access_token, refresh_token, user

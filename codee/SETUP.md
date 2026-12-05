@@ -76,8 +76,12 @@ A bejelentkező ablakba:
 | Mező | Érték |
 |---|---|
 | Szerver címe | `http://127.0.0.1:8000` (nem `localhost`, lásd a 6. pontot) |
-| E-mail | a `.env` `DEMO_USER_EMAIL` sora, alapból `admin@leltariv.local` |
-| Jelszó | a `.env` `DEMO_USER_PASSWORD` sora |
+| E-mail | `admin@leltariv.local`, `leltarozo@leltariv.local` vagy `olvaso@leltariv.local` |
+| Jelszó | a `.env` `DEMO_USER_PASSWORD` sora, mindhárom felhasználónál ugyanaz |
+
+A három felhasználót a seed hozza létre, a jelszavukat Argon2-hasítással tárolja. Ha az
+adatbázis a 11–12. alkalom előttről való, a seed újrafuttatása kiegészíti a meglévő
+felhasználókat e-mail-címmel és jelszóval.
 
 Elgépelt jelszó után az ablak visszajön, újra lehet próbálni. A kliens megjegyzi a címet és az
 e-mailt, a jelszót nem.
@@ -273,7 +277,7 @@ Get-NetTCPConnection -LocalPort 8000 -State Listen | ForEach-Object { Stop-Proce
 A dolgozat 10.2 fejezete a Supabase-stacket írja le infrastruktúraként (db, kong, meta, studio,
 auth, storage). A prototípus a sima Postgresen indult, mert az azonnal futott; a stack ráépül, a
 séma és a seed változatlan marad. Az átállás annyi, hogy a `DATABASE_URL` a Supabase `db`
-szolgáltatására mutat, és az `AUTH_MODE` `gotrue`-ra vált.
+szolgáltatására mutat. A belépés marad a mi szerverünknél (`app_user`, Argon2).
 
 **Ez nem a bemutató előtti feladat.** A hivatalos telepítés kulcsgeneráló szkripteket futtat és
 tíznél több konténert indít; erre akkor kerül sor, amikor van rá egy nyugodt délután.
@@ -356,13 +360,10 @@ belülről"-re kell javítani.
 
 ### Átállás a mi alkalmazásunkban
 
-Két sor a `codee/.env`-ben:
+Egy sor a `codee/.env`-ben:
 
 ```
 DATABASE_URL=postgresql+psycopg://postgres:<supabase_postgres_password>@127.0.0.1:5432/postgres
-AUTH_MODE=gotrue
-GOTRUE_URL=http://localhost:8100/auth/v1
-JWT_SECRET=<a supabase/.env-bol atmasolva>
 ```
 
 A séma és a seed változatlan marad, mert mindkét fázisban ugyanaz a PostgreSQL.

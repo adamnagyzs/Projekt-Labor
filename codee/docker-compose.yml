@@ -1,7 +1,7 @@
 # Leltárív — fejlesztői adatbázis.
 #
 # 1. fázis (ez a fájl): PostgreSQL + pgAdmin. Külső fájl nem kell hozzá, azonnal indul.
-#    Ezen fut a migráció, a seed és a szerver, AUTH_MODE=local mellett.
+#    Ezen fut a migráció, a seed és a szerver, a szerver a saját tokenjével.
 # 2. fázis: a Supabase-stack (db, kong, meta, studio, auth, storage). A lépések a SETUP.md-ben;
 #    az a compose a Supabase repóból jön, mert a volumes/ alatti konfigurációkat nem írjuk kézzel.
 #
@@ -106,13 +106,7 @@ services:
       # A konténerek hálózatán a két adatbázis `db` és `db-replica`, a belső 5432-es porton.
       # A szerver sorban próbálja őket, és az írhatóhoz kapcsolódik.
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-leltar2026}@/${POSTGRES_DB:-leltariv}?host=db:5432&host=db-replica:5432&target_session_attrs=read-write&connect_timeout=3
-      AUTH_MODE: ${AUTH_MODE:-local}
       JWT_SECRET: ${JWT_SECRET:-}
-      GOTRUE_URL: ${GOTRUE_URL:-}
-      # AUTH_MODE=local mellett a belépés ezekkel megy; nélkülük a konténeres szerverre
-      # senki nem tud bejelentkezni.
-      DEMO_USER_EMAIL: ${DEMO_USER_EMAIL:-}
-      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-}
       SNAPSHOT_DIR: /snapshots
     ports:
       # Csak localhost, mint az adatbázisnál.
@@ -134,11 +128,7 @@ services:
       # Az élő adatbázis címe: a szerver ebből vezeti le a pillanatkép-adatbázisét (_snapshot).
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-leltar2026}@/${POSTGRES_DB:-leltariv}?host=db:5432&host=db-replica:5432&target_session_attrs=prefer-standby&connect_timeout=3
       SNAPSHOT_VIEW: "true"
-      AUTH_MODE: ${AUTH_MODE:-local}
       JWT_SECRET: ${JWT_SECRET:-}
-      GOTRUE_URL: ${GOTRUE_URL:-}
-      DEMO_USER_EMAIL: ${DEMO_USER_EMAIL:-}
-      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-}
     # A migrációt nem futtatja: a pillanatkép-adatbázist az élő szerver hozza létre és tölti.
     command: ["uvicorn", "leltariv_server.main:app", "--host", "0.0.0.0", "--port", "8000"]
     ports:
