@@ -7,6 +7,7 @@ from pathlib import Path
 import qdarktheme
 from leltariv_contracts.assets import STATUS_LABELS
 from leltariv_contracts.auth import LoginRequest
+from leltariv_contracts.filters import AssetFilter
 from PySide6.QtCore import QAbstractTableModel, QSortFilterProxyModel, Qt, QThreadPool
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
@@ -417,31 +418,28 @@ class MainWindow(QMainWindow):
         self.current_page += 1
         self.load_page()
 
+    def current_filter(self) -> AssetFilter:
+        """Az összes szűrőmezőből összerakott szűrő; a lista és az export is ezt küldi."""
+        zone = self.zone_combo.currentText()
+        return AssetFilter(
+            zone=zone if zone and zone != "Mind" else None,
+            q=self.search_input.text() or None,
+            field=self.search_field.currentData(),
+            asset_type_id=self.type_combo.currentData(),
+            room_id=self.room_combo.currentData(),
+            person_id=self.person_combo.currentData(),
+            status=self.status_combo.currentData(),
+            main_only=self.main_only_cb.isChecked(),
+            multi_only=self.multi_only_cb.isChecked(),
+        )
+
     def load_page(self):
         self.status_label.setText("Adatok betöltése folyamatban...")
         self.prev_button.setEnabled(False)
         self.next_button.setEnabled(False)
 
-        zone = self.zone_combo.currentText()
-        asset_type_id = self.type_combo.currentData()
-        room_id = self.room_combo.currentData()
-        person_id = self.person_combo.currentData()
-        status_filter = self.status_combo.currentData()
-
         worker = Worker(
-            self.api.get_assets,
-            self.token,
-            zone if zone != "Mind" else None,
-            self.search_input.text(),
-            self.current_page,
-            PAGE_SIZE,
-            self.main_only_cb.isChecked(),
-            self.multi_only_cb.isChecked(),
-            self.search_field.currentData(),
-            asset_type_id=asset_type_id,
-            room_id=room_id,
-            person_id=person_id,
-            status=status_filter,
+            self.api.get_assets, self.token, self.current_filter(), self.current_page, PAGE_SIZE
         )
         worker.signals.finished.connect(self.on_assets_loaded)
         worker.signals.error.connect(self.on_error)
