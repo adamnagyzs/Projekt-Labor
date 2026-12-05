@@ -1,8 +1,3 @@
-"""A Riportok oldal: körzetenkénti eredmény, leltári riport, eszközlista (Dani, 11–12. alkalom).
-
-CSONK: az aláírás végleges, Ádám már beteheti a menübe. Amíg nincs kész, egy mondatot mutat.
-"""
-
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 

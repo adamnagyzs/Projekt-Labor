@@ -1,5 +1,3 @@
-"""Excel-munkafüzet válaszként: a leltári riport és az eszközlista exportja ugyanígy készül."""
-
 from io import BytesIO
 from urllib.parse import quote
 
@@ -14,11 +12,6 @@ HEADER_FILL = PatternFill(fill_type="solid", start_color="D9E2F3", end_color="D9
 
 
 def header_row(ws: Worksheet, titles: list[str], widths: list[int] | None = None) -> None:
-    """Félkövér, rögzített és szűrhető fejlécsor a munkalap első sorába.
-
-    A szűrő az `ws.auto_filter.ref`, amit a sorok felírása után a `finish_sheet` állít be,
-    mert akkor már tudjuk, meddig tart a táblázat.
-    """
     ws.append(titles)
     for column, _title in enumerate(titles, start=1):
         cell = ws.cell(row=1, column=column)
@@ -30,12 +23,10 @@ def header_row(ws: Worksheet, titles: list[str], widths: list[int] | None = None
 
 
 def finish_sheet(ws: Worksheet) -> None:
-    """A teljes táblázatra szűrő a fejlécen (a sorok felírása után hívandó)."""
     ws.auto_filter.ref = ws.dimensions
 
 
 def xlsx_response(wb: Workbook, file_name: str) -> Response:
-    """A munkafüzet letölthető válaszként, a megadott fájlnévvel."""
     buffer = BytesIO()
     wb.save(buffer)
     return Response(

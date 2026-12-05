@@ -1,5 +1,3 @@
-"""A jogosultsági táblázat és a `require_permission` függőség, adatbázis nélkül."""
-
 import pytest
 from fastapi import HTTPException
 from leltariv_contracts.auth import PERMISSIONS, can

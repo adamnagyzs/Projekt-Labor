@@ -109,10 +109,6 @@ def asset_list_item(
 
 
 def current_rooms(session: Session, asset_ids: list[UUID]) -> dict[UUID, str]:
-    """Eszközönként a számított hely, egy lekérdezéssel.
-
-    A hely az, ahol az aktív időszakban utoljára beolvasták (ld. `room_scans`).
-    """
     if not asset_ids:
         return {}
     last = (

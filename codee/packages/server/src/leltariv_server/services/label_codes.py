@@ -1,15 +1,3 @@
-"""A címke kódja: amit az eszközre ragasztott vonalkód tartalmaz.
-
-A szabály (a dolgozat Vonalkódcímke szakasza):
-
-1. ha van elsődleges, csak számjegyekből álló leltárszám, az a kód;
-2. különben, ha már van SAJAT_CIMKE kódja, az (az újranyomtatott címke ugyanazt kapja);
-3. különben új kód: 9 + körzetkód + hatjegyű sorszám, SAJAT_CIMKE típussal felvéve.
-
-Az egyediséget a meglévő (körzet, normalizált kód) megkötés őrzi; két egyidejű nyomtatásnál
-az egyik commit IntegrityErrorral áll meg, ebből a végpont 409-et ad.
-"""
-
 from leltariv_domain.normalization import normalize_code
 from leltariv_infrastructure.db.models import Asset, AssetCode, InventoryZone
 from sqlalchemy import func, select
@@ -19,7 +7,6 @@ OWN_LABEL = "SAJAT_CIMKE"
 
 
 def label_code(session: Session, asset: Asset) -> str:
-    """Az eszköz címkekódja. Új kódot `session.add`-del felvesz, de nem commitol."""
     codes = session.scalars(select(AssetCode).where(AssetCode.asset_id == asset.id)).all()
 
     for code in codes:
@@ -33,8 +20,6 @@ def label_code(session: Session, asset: Asset) -> str:
     if zone is None:
         raise ValueError(f"Az eszköznek nincs körzete: {asset.asset_number}")
     prefix = f"9{zone.code}"
-    # A sorszám a körzet eddigi saját kódjai után jön. A session még nem commitolt kódjait
-    # is látni kell (egy kérésben több eszköz), ezért előbb flush.
     session.flush()
     issued = session.scalar(
         select(func.count())

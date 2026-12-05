@@ -1,10 +1,3 @@
-"""Az eszközlista szűrői egy helyen: a lista és az Excel-export ugyanezzel szűr.
-
-Az `asset_filters` FastAPI-függőség a query paraméterekből `AssetFilter`-t épít, a
-`filter_conditions` pedig ebből SQL-feltételeket. Ha egy szűrő ide kerül, a listán és az
-exportban is megjelenik, és a kettő nem mondhat mást.
-"""
-
 from datetime import date
 from decimal import Decimal
 from uuid import UUID
@@ -102,10 +95,6 @@ def asset_filters(
 
 
 def filter_conditions(session: Session, f: AssetFilter) -> list[ColumnElement[bool]]:
-    """Az `AssetFilter`-ből SQL-feltételek.
-
-    Ismeretlen körzetnél 404, időszak vagy körzet nélküli eredményszűrőnél 422.
-    """
     conditions: list[ColumnElement[bool]] = []
     zone: InventoryZone | None = None
 
@@ -169,15 +158,12 @@ def filter_conditions(session: Session, f: AssetFilter) -> list[ColumnElement[bo
 
 
 def result_asset_ids(session: Session, f: AssetFilter, zone: InventoryZone | None) -> list[UUID]:
-    """Az időszak adott eredményű eszközei, ugyanabból a számításból, mint az összehasonlítás."""
     period = session.get(InventoryPeriod, f.period_id) if f.period_id is not None else None
     if period is None or zone is None:
         raise HTTPException(
-            status_code=422,  # a Starlette neve verziónként változik
+            status_code=422,
             detail="Az eredmény szerinti szűréshez időszak és körzet kell.",
         )
-    # Helyben importálva: a comparison az eszközlista segédeit használja, az eszközlista pedig
-    # ezt a modult, így a modul szintjén körbeérne az import.
     from leltariv_server.services.comparison import build_comparison
 
     rows = build_comparison(session, period, zone).rows

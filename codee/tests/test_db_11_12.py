@@ -1,9 +1,3 @@
-"""A 11–12. alkalom adatbázis-szabályai és szűrői, valódi Postgresen.
-
-Ugyanaz a tranzakciós tisztítás, mint a `test_db_rules.py`-ban: csak `TEST_DATABASE_URL`
-mellett fut, és minden a teszt végén visszagörgetődik.
-"""
-
 from __future__ import annotations
 
 from datetime import date
@@ -85,7 +79,6 @@ def test_label_code(db: Session) -> None:
     assert label_code(db, numbered) == "024540"
     first = label_code(db, bare)
     assert first == f"9{home.code}000001"
-    # újranyomtatás: ugyanaz a kód, nem keletkezik új
     assert label_code(db, bare) == first
     assert label_code(db, other) == f"9{home.code}000002"
 

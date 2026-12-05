@@ -1,10 +1,5 @@
 """felhasznalo es modositasi naplo
 
-A 11-12. alkalom sémája. A felhasználó e-mail-címet és Argon2-jelszóhasht kap, így a
-belépés az adatbázisból megy, nem a .env egyetlen demófelhasználójával. Felhasználót nem
-törlünk (a naplók hivatkozzák), csak letiltunk. Az eszköz adatmódosításai az asset_edit
-naplóba kerülnek, amely a többi naplóhoz hasonlóan csak bővülhet.
-
 Revision ID: d2a7c5e19f04
 Revises: b4e8f2a91c37
 Create Date: 2026-12-05 12:00:00
@@ -22,12 +17,10 @@ down_revision: str | Sequence[str] | None = "b4e8f2a91c37"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-#: ugyanez a lista a leltariv_contracts.assets.EditField-ben
 EDIT_FIELDS = "('name', 'quantity', 'serial_number', 'activated_on', 'gross_value')"
 
 
 def upgrade() -> None:
-    # --- felhasználó: e-mail és jelszóhash; törlés helyett letiltás -----------------------
     op.add_column("app_user", sa.Column("email", sa.Text(), nullable=True))
     op.add_column("app_user", sa.Column("password_hash", sa.Text(), nullable=True))
     op.create_index("uq_app_user_email", "app_user", [sa.text("lower(email)")], unique=True)
@@ -36,7 +29,6 @@ def upgrade() -> None:
           FOR EACH ROW EXECUTE FUNCTION history_is_permanent();
     """)
 
-    # --- az eszköz adatmódosításainak naplója, csak hozzáírható ---------------------------
     op.create_table(
         "asset_edit",
         sa.Column("id", sa.Uuid(), primary_key=True),

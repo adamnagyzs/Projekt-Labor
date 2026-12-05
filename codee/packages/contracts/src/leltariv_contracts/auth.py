@@ -13,18 +13,12 @@ ROLE_LABELS: dict[Role, str] = {
 
 Permission = Literal["asset.edit", "scan", "status", "room.create", "label", "admin"]
 
-#: Ki mit tehet. A szerver ezzel ellenőriz (require_permission), a kliens ezzel rejti el
-#: a gombot (can). Olvasni (lista, adatlap, összehasonlítás, riport, export) mindenki tud.
 PERMISSIONS: dict[Permission, frozenset[Role]] = {
-    # eszköz felvétele, módosítása, típus, felelős, új típus
     "asset.edit": frozenset({"ADMIN"}),
-    # munkamenet, beolvasás, visszavonás
     "scan": frozenset({"ADMIN", "LELTAROZO"}),
     "status": frozenset({"ADMIN", "LELTAROZO"}),
     "room.create": frozenset({"ADMIN", "LELTAROZO"}),
-    # címkenyomtatás: új kódot adhat ki az eszköznek
     "label": frozenset({"ADMIN", "LELTAROZO"}),
-    # időszak, import, pillanatkép, felhasználók
     "admin": frozenset({"ADMIN"}),
 }
 
@@ -67,8 +61,6 @@ class UserCreate(BaseModel):
 
 
 class UserUpdate(BaseModel):
-    """Csak a kérésben szereplő mező változik (a szerver exclude_unset-tel olvassa)."""
-
     display_name: str | None = Field(default=None, min_length=1, max_length=100)
     role: Role | None = None
     is_active: bool | None = None

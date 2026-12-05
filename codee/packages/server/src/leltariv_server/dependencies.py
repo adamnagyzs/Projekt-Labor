@@ -51,16 +51,10 @@ def require_admin(user: AppUser = Depends(require_current_user)) -> AppUser:  # 
     return user
 
 
-#: a hiányzó jogosultság válasza mindenhol ugyanaz
 FORBIDDEN_DETAIL = "Ehhez nincs jogosultságod."
 
 
 def require_permission(permission: Permission) -> Callable[..., AppUser]:
-    """FastAPI-függőség: a bejelentkezett felhasználó, ha a szerepköre megengedi, különben 403.
-
-    Hogy ki mit tehet, az a `leltariv_contracts.auth.PERMISSIONS` táblázatban van; a kliens
-    ugyanebből rejti el a gombokat.
-    """
 
     def dependency(user: AppUser = Depends(require_current_user)) -> AppUser:  # noqa: B008
         if not can(user.role, permission):
