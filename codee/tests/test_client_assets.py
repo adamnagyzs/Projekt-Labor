@@ -3,6 +3,8 @@
 
 import threading
 from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -16,13 +18,23 @@ from leltariv_contracts.assets import (
     HistoryEntry,
     PersonOut,
 )
-from leltariv_contracts.inventory import SessionOut
+from leltariv_contracts.filters import AssetFilter
+from leltariv_contracts.inventory import (
+    ComparisonOut,
+    ComparisonSummary,
+    PeriodOut,
+    PeriodOverview,
+    SessionOut,
+    ZoneOverview,
+)
 from leltariv_contracts.rooms import RoomOut
 from leltariv_contracts.zones import ZoneOut
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QMessageBox
 from pytestqt.qtbot import QtBot
 
 ASSET_ID = uuid4()
+PERIOD_ID = uuid4()
 ANNA = PersonOut(id=uuid4(), name="Teszt Anna")
 BELA = PersonOut(id=uuid4(), name="Teszt Béla")
 
@@ -53,8 +65,51 @@ class FakeApi:
         self.types.append(new)
         return new
 
-    def get_periods(self, token: str) -> list[object]:
-        return []
+    def get_periods(self, token: str) -> list[PeriodOut]:
+        return [
+            PeriodOut(
+                id=PERIOD_ID,
+                name="2026. évi leltár",
+                year=2026,
+                state="ACTIVE",
+                opened_at=datetime(2026, 11, 1, 8, 0, tzinfo=UTC),
+            )
+        ]
+
+    def get_overview(self, token: str, period_id: UUID) -> PeriodOverview:
+        period = self.get_periods(token)[0]
+        summary = ComparisonSummary(
+            expected_assets=1,
+            found=1,
+            inherited=0,
+            partial=0,
+            missing=0,
+            surplus=0,
+            foreign=0,
+            unknown=0,
+            progress_percent=100.0,
+        )
+        return PeriodOverview(
+            period=period,
+            zones=[ZoneOverview(zone_code="262", summary=summary, last_scan_at=None)],
+        )
+
+    def get_comparison(self, token: str, period_id: UUID, zone_code: str) -> ComparisonOut:
+        period = self.get_periods(token)[0]
+        summary = ComparisonSummary(
+            expected_assets=1,
+            found=1,
+            inherited=0,
+            partial=0,
+            missing=0,
+            surplus=0,
+            foreign=0,
+            unknown=0,
+            progress_percent=100.0,
+        )
+        return ComparisonOut(
+            period=period, zone_code=zone_code, summary=summary, rows=[], foreign=[], unknown=[]
+        )
 
     def get_snapshots(self, token: str) -> list[object]:
         return []
@@ -176,3 +231,90 @@ def test_new_type_is_selected_and_saved(qtbot: QtBot) -> None:
 
     qtbot.waitUntil(lambda: api.saved_types == [new_type.id])
     qtbot.waitUntil(lambda: dialog.type_combo.currentText() == "Laborpad")
+
+
+def test_advanced_filters_and_clear(qtbot: QtBot, tmp_path: Path) -> None:
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(tmp_path))
+    window = MainWindow(FakeApi(), "token", "Teszt", "ADMIN")
+    qtbot.addWidget(window)
+    qtbot.waitUntil(lambda: window.zone_combo.count() == 2 and window.period_combo.count() == 2)
+
+    # Üres panelnél csak az alapérték (Aktív) van a szűrőben, az eredményválasztó tiltott.
+    assert window.current_filter() == AssetFilter(status="ACTIVE")
+    assert not window.period_result_combo.isEnabled()
+    assert window.advanced_toggle.text() == "Részletes szűrés"
+
+    # Értékhatár + felelős nélküliek -> a szűrőben ott van, a gomb felirata „(2)”.
+    window.value_min_input.setText("1000000")
+    window.value_min_input.editingFinished.emit()
+    window.no_responsible_cb.setChecked(True)
+    f = window.current_filter()
+    assert f.value_min == Decimal("1000000")
+    assert f.no_responsible is True
+    assert window.advanced_toggle.text() == "Részletes szűrés (2)"
+
+    # Körzet választásával a leltári eredmény engedélyezett lesz.
+    window.zone_combo.setCurrentText("262")
+    assert window.period_combo.isEnabled()
+    assert window.period_result_combo.isEnabled()
+    window.period_combo.setCurrentIndex(1)
+    window.period_result_combo.setCurrentIndex(window.period_result_combo.findData("MISSING"))
+    window.no_responsible_cb.setChecked(False)
+    f2 = window.current_filter()
+    assert f2.zone == "262"
+    assert f2.period_id == PERIOD_ID
+    assert f2.period_result == "MISSING"
+    assert window.advanced_toggle.text() == "Részletes szűrés (2)"
+
+    # Szűrők törlése: minden visszatér az alapértékre.
+    window.clear_filters()
+    assert window.current_filter() == AssetFilter(status="ACTIVE")
+    assert not window.period_result_combo.isEnabled()
+    assert window.advanced_toggle.text() == "Részletes szűrés"
+
+
+def test_hidden_columns_persisted_across_windows(qtbot: QtBot, tmp_path: Path) -> None:
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(tmp_path))
+
+    first = MainWindow(FakeApi(), "token", "Teszt", "ADMIN")
+    qtbot.addWidget(first)
+    # Alapból a „Gyári szám” és a „Bruttó érték” rejtett.
+    serial_col = first.model.headers.index("Gyári szám")
+    value_col = first.model.headers.index("Bruttó érték")
+    type_col = first.model.headers.index("Típus")
+    assert first.table.isColumnHidden(serial_col)
+    assert first.table.isColumnHidden(value_col)
+    assert not first.table.isColumnHidden(type_col)
+
+    # Elrejtjük a Típus oszlopot és megmutatjuk a Bruttó értéket.
+    first.set_column_hidden(type_col, True)
+    first.set_column_hidden(value_col, False)
+
+    second = MainWindow(FakeApi(), "token", "Teszt", "ADMIN")
+    qtbot.addWidget(second)
+    assert second.table.isColumnHidden(serial_col)
+    assert second.table.isColumnHidden(type_col)
+    assert not second.table.isColumnHidden(value_col)
+
+
+def test_role_hides_unauthorized_nav_and_buttons(qtbot: QtBot, tmp_path: Path) -> None:
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(tmp_path))
+
+    reader = MainWindow(FakeApi(), "token", "Olga", "OLVASO")
+    qtbot.addWidget(reader)
+    assert reader.stack.currentIndex() == 0
+    assert "Olvasó" in reader.header_label.text()
+    assert reader.nav_list.item(2).isHidden()  # Leltározás
+    assert reader.nav_list.item(6).isHidden()  # Adminisztráció
+    assert reader.new_asset_button.isHidden()
+    assert reader.print_labels_button.isHidden()
+    assert not reader.export_button.isHidden()
+
+    admin = MainWindow(FakeApi(), "token", "Elek", "ADMIN")
+    qtbot.addWidget(admin)
+    assert "Rendszergazda" in admin.header_label.text()
+    assert not admin.nav_list.item(2).isHidden()
+    assert not admin.nav_list.item(6).isHidden()
+    assert not admin.new_asset_button.isHidden()
+    assert not admin.print_labels_button.isHidden()
+    assert not admin.print_labels_button.isEnabled()
