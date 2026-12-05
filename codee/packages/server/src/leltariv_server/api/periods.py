@@ -21,7 +21,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from leltariv_server.dependencies import require_admin, require_current_user
+from leltariv_server.dependencies import require_current_user, require_permission
 from leltariv_server.services.comparison import build_comparison, period_out
 
 router = APIRouter(prefix="/api/v1", tags=["periods"])
@@ -60,7 +60,7 @@ def list_periods(
 )
 def create_period(
     request: PeriodCreate,
-    _admin: AppUser = Depends(require_admin),  # noqa: B008
+    _admin: AppUser = Depends(require_permission("admin")),  # noqa: B008
     session: Session = Depends(get_db_session),  # noqa: B008
 ) -> PeriodOut:
     period = InventoryPeriod(
@@ -89,7 +89,7 @@ def create_period(
 )
 def close_period(
     period_id: UUID,
-    _admin: AppUser = Depends(require_admin),  # noqa: B008
+    _admin: AppUser = Depends(require_permission("admin")),  # noqa: B008
     session: Session = Depends(get_db_session),  # noqa: B008
 ) -> PeriodOut:
     period = get_period(session, period_id)

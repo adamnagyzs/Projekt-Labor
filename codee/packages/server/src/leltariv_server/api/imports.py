@@ -16,7 +16,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 from sqlalchemy.orm import Session
 
 from leltariv_server.api.snapshots import dump_live, fix_snapshot_db, save_snapshot
-from leltariv_server.dependencies import require_admin, require_writable
+from leltariv_server.dependencies import require_permission, require_writable
 
 router = APIRouter(prefix="/api/v1", tags=["imports"])
 
@@ -36,7 +36,7 @@ MAX_REPORTED_ERRORS = 20
 def import_xlsx(
     content: Annotated[bytes, Body(media_type="application/octet-stream")],
     file_name: str = Query(min_length=1, max_length=200),
-    _admin: object = Depends(require_admin),  # noqa: B008
+    _admin: object = Depends(require_permission("admin")),  # noqa: B008
     _writable: None = Depends(require_writable),  # noqa: B008
     session: Session = Depends(get_db_session),  # noqa: B008
 ) -> ImportResult:

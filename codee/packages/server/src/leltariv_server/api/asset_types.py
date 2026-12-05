@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from leltariv_server.api.assets import asset_detail
-from leltariv_server.dependencies import require_current_user
+from leltariv_server.dependencies import require_current_user, require_permission
 
 router = APIRouter(prefix="/api/v1", tags=["asset-types"])
 
@@ -37,7 +37,7 @@ def list_asset_types(
 )
 def create_asset_type(
     payload: AssetTypeCreate,
-    _current_user: object = Depends(require_current_user),  # noqa: B008
+    _current_user: object = Depends(require_permission("asset.edit")),  # noqa: B008
     session: Session = Depends(get_db_session),  # noqa: B008
 ) -> AssetTypeOut:
     name = payload.name.strip()
@@ -77,7 +77,7 @@ def create_asset_type(
 def update_asset_type(
     asset_id: UUID,
     payload: AssetTypeSet,
-    _current_user: object = Depends(require_current_user),  # noqa: B008
+    _current_user: object = Depends(require_permission("asset.edit")),  # noqa: B008
     session: Session = Depends(get_db_session),  # noqa: B008
 ) -> AssetDetail:
     asset = session.get(Asset, asset_id)

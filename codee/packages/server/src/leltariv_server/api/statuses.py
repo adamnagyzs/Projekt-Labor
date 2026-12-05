@@ -10,7 +10,7 @@ from leltariv_infrastructure.db.session import get_db_session
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from leltariv_server.dependencies import require_current_user
+from leltariv_server.dependencies import require_permission
 
 router = APIRouter(prefix="/api/v1", tags=["statuses"])
 
@@ -24,15 +24,9 @@ router = APIRouter(prefix="/api/v1", tags=["statuses"])
 def change_asset_status(
     asset_id: UUID,
     request: StatusChangeCreate,
-    current_user: AppUser = Depends(require_current_user),  # noqa: B008
+    current_user: AppUser = Depends(require_permission("status")),  # noqa: B008
     session: Session = Depends(get_db_session),  # noqa: B008
 ) -> StatusChangeOut:
-    if current_user.role == "OLVASO":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Állapotot csak leltározó vagy rendszergazda válthat.",
-        )
-
     asset = session.get(Asset, asset_id)
     if asset is None:
         raise HTTPException(
