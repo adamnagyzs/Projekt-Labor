@@ -5,9 +5,11 @@ erőforrás-router tartja, a többinek onnan kellene importálnia, és az olyan 
 hozna létre az eszközlista és a körzetek között, aminek semmi köze a tartalmukhoz.
 """
 
+from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, status
+from leltariv_contracts.auth import Permission, can
 from leltariv_infrastructure.db.models import AppUser
 from leltariv_infrastructure.db.session import READ_ONLY, get_db_session
 from sqlalchemy.orm import Session
@@ -47,3 +49,16 @@ def require_admin(user: AppUser = Depends(require_current_user)) -> AppUser:  # 
             detail="Ehhez rendszergazdai jogosultság kell.",
         )
     return user
+
+
+FORBIDDEN_DETAIL = "Ehhez nincs jogosultságod."
+
+
+def require_permission(permission: Permission) -> Callable[..., AppUser]:
+
+    def dependency(user: AppUser = Depends(require_current_user)) -> AppUser:  # noqa: B008
+        if not can(user.role, permission):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=FORBIDDEN_DETAIL)
+        return user
+
+    return dependency

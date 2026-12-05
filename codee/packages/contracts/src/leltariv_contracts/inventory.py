@@ -141,3 +141,14 @@ class ComparisonOut(BaseModel):
     rows: list[ComparisonRow]
     foreign: list[ForeignFind]
     unknown: list[UnknownCode]
+
+
+class ZoneOverview(BaseModel):
+    zone_code: str
+    summary: ComparisonSummary
+    last_scan_at: datetime | None = None
+
+
+class PeriodOverview(BaseModel):
+    period: PeriodOut
+    zones: list[ZoneOverview]

@@ -1,4 +1,4 @@
-from typing import Literal, cast
+from typing import cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -12,31 +12,26 @@ from leltariv_contracts.assets import (
     CodeType,
     PersonOut,
 )
-from leltariv_domain.normalization import normalize_code, normalize_text
+from leltariv_contracts.filters import AssetFilter
 from leltariv_infrastructure.db.models import (
     Asset,
     AssetCode,
     AssetResponsible,
     AssetType,
-    InventoryPeriod,
-    InventorySession,
     InventoryZone,
     Person,
     Room,
     Scan,
 )
 from leltariv_infrastructure.db.session import get_db_session
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from sqlalchemy.sql.elements import ColumnElement
 
+from leltariv_server.api.asset_filters import asset_filters, filter_conditions, room_scans
 from leltariv_server.api.rooms import room_label
 from leltariv_server.dependencies import require_current_user
 
 router = APIRouter(prefix="/api/v1", tags=["assets"])
-
-#: hol keressen a `q`: mindenhol, csak a megnevezésben, vagy csak egy kódtípusban
-SearchField = Literal["mind", "nev", "LELTARSZAM", "ESZKOZSZAM", "GYARI_SZAM"]
 
 
 def primary_inventory_numbers(
@@ -109,27 +104,23 @@ def asset_list_item(
         asset_type=asset_type,
         responsible=responsible,
         status=cast(AssetStatus, asset.status),
+        gross_value=asset.gross_value,
     )
 
 
-def room_scans() -> Select[tuple[Scan]]:
-    """Az aktív időszak helyiséggel rögzített, vissza nem vont beolvasásai.
-
-    Az eszköz helye nem az eszköz mezője, hanem a naplóból számolt érték: ahol utoljára
-    beolvasták. A visszavonó sor és az, amit visszavontak, nem számít helymegállapításnak.
-    """
-    undone = select(Scan.compensates_scan_id).where(Scan.compensates_scan_id.is_not(None))
-    return (
-        select(Scan)
-        .join(InventorySession, Scan.session_id == InventorySession.id)
-        .join(InventoryPeriod, InventorySession.period_id == InventoryPeriod.id)
-        .where(
-            Scan.room_id.is_not(None),
-            Scan.compensates_scan_id.is_(None),
-            Scan.id.not_in(undone),
-            InventoryPeriod.state == "ACTIVE",
-        )
+def current_rooms(session: Session, asset_ids: list[UUID]) -> dict[UUID, str]:
+    if not asset_ids:
+        return {}
+    last = (
+        room_scans()
+        .where(Scan.asset_id.in_(asset_ids))
+        .with_only_columns(Scan.asset_id, Scan.room_id)
+        .distinct(Scan.asset_id)
+        .order_by(Scan.asset_id, Scan.scanned_at.desc())
+        .subquery()
     )
+    rows = session.execute(select(last.c.asset_id, Room).join(Room, Room.id == last.c.room_id))
+    return {asset_id: room_label(room) for asset_id, room in rows.tuples()}
 
 
 @router.get(
@@ -138,32 +129,7 @@ def room_scans() -> Select[tuple[Scan]]:
     summary="Eszközök keresése és lapozott lekérdezése",
 )
 def list_assets(
-    zone: str | None = Query(
-        default=None,
-        description="A körzet kódja, például: 261. Üresen hagyva mindegyik körzet.",
-    ),
-    q: str | None = Query(default=None, description="Szabad szöveges keresőkifejezés."),
-    field: SearchField = "mind",
-    asset_type_id: int | None = Query(
-        default=None,
-        description="Szűrés eszköztípus azonosítója alapján.",
-    ),
-    room_id: UUID | None = Query(  # noqa: B008
-        default=None,
-        description="Az aktív időszakban ebben a helyiségben beolvasott eszközök.",
-    ),
-    person_id: UUID | None = Query(  # noqa: B008
-        default=None,
-        description="Azok az eszközök, amelyeknek ez a személy a jelenlegi felelőse.",
-    ),
-    main_only: bool = Query(
-        default=False,
-        description="Csak főeszközök, vagyis alszám 0.",
-    ),
-    multi_only: bool = Query(
-        default=False,
-        description="Csak több darabos tételek.",
-    ),
+    filters: AssetFilter = Depends(asset_filters),  # noqa: B008
     page: int = Query(default=1, ge=1, description="Oldalszám, 1-től kezdve."),
     page_size: int = Query(
         default=50,
@@ -173,67 +139,16 @@ def list_assets(
     ),
     _current_user: object = Depends(require_current_user),  # noqa: B008
     session: Session = Depends(get_db_session),  # noqa: B008
-    status: AssetStatus | None = None,
 ) -> AssetPage:
-    """Körzetre szűrt, név- és kódkeresést támogató eszközlista.
+    """Kereshető, kombinálható szűrőkkel lapozott eszközlista.
 
     A `zone` elhagyható: ilyenkor minden körzet eszközei jönnek. A kliens
     körzetválasztójában ez a „Mind" állás, és az az alapértelmezett, tehát ha ez
     kötelező paraméter lenne, a felület már induláskor hibát kapna.
     """
-    filters: list[ColumnElement[bool]] = []
-    zone_id: int | None = None
+    filters_sql = filter_conditions(session, filters)
 
-    if zone is not None:
-        inventory_zone = session.scalar(select(InventoryZone).where(InventoryZone.code == zone))
-        if inventory_zone is None:
-            raise HTTPException(
-                status_code=http_status.HTTP_404_NOT_FOUND,
-                detail="A megadott körzet nem található.",
-            )
-        zone_id = inventory_zone.id
-        filters.append(Asset.zone_id == zone_id)
-
-    if asset_type_id is not None:
-        filters.append(Asset.asset_type_id == asset_type_id)
-
-    if status is not None:
-        filters.append(Asset.status == status)
-
-    if room_id is not None:
-        in_room = room_scans().where(Scan.room_id == room_id).with_only_columns(Scan.asset_id)
-        filters.append(Asset.id.in_(in_room))
-
-    if person_id is not None:
-        current = select(AssetResponsible.asset_id).where(
-            AssetResponsible.person_id == person_id,
-            AssetResponsible.valid_to.is_(None),
-        )
-        filters.append(Asset.id.in_(current))
-
-    if main_only:
-        filters.append(Asset.sub_number == 0)
-
-    if multi_only:
-        filters.append(Asset.quantity > 1)
-    if q:
-        normalized_query = normalize_text(q)
-        normalized_code = normalize_code(q)
-
-        code_filters: list[ColumnElement[bool]] = [
-            AssetCode.code_normalized.contains(normalized_code)
-        ]
-        if zone_id is not None:
-            code_filters.append(AssetCode.zone_id == zone_id)
-        if field not in ("mind", "nev"):
-            code_filters.append(AssetCode.code_type == field)
-
-        matching_asset_ids = select(AssetCode.asset_id).where(*code_filters)
-        by_name = Asset.name_normalized.contains(normalized_query)
-        by_code = Asset.id.in_(matching_asset_ids)
-        filters.append({"mind": or_(by_name, by_code), "nev": by_name}.get(field, by_code))
-
-    base_query = select(Asset).where(*filters)
+    base_query = select(Asset).where(*filters_sql)
     total = session.scalar(select(func.count()).select_from(base_query.subquery())) or 0
 
     # A körzetkód eszközönként jön, nem a szűrőből: ha a `zone` üres, egy lapon
@@ -241,7 +156,7 @@ def list_assets(
     rows = session.execute(
         select(Asset, InventoryZone.code)
         .join(InventoryZone, Asset.zone_id == InventoryZone.id, isouter=True)
-        .where(*filters)
+        .where(*filters_sql)
         .order_by(Asset.asset_number, Asset.sub_number)
         .offset((page - 1) * page_size)
         .limit(page_size)
@@ -249,7 +164,6 @@ def list_assets(
 
     # Az elsődleges leltárszámokat egyetlen lekérdezéssel szedjük össze a laphoz.
     # Eszközönként külön lekérdezve egy 50-es lap 51 kört jelentene az adatbázishoz.
-
     asset_ids = [asset.id for asset, _ in rows]
     primary_codes = primary_inventory_numbers(session, asset_ids)
     labels = types_and_responsibles(session, asset_ids)
@@ -359,6 +273,10 @@ def asset_detail(session: Session, asset_id: UUID) -> AssetDetail:
         codes=codes,
         accessories=accessories,
         status=cast(AssetStatus, asset.status),
+        inventory_number=next(
+            (c.code for c in code_rows if c.code_type == "LELTARSZAM" and c.is_primary), None
+        ),
+        gross_value=asset.gross_value,
     )
 
 

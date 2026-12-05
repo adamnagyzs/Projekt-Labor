@@ -256,6 +256,30 @@ class AssetStatusChange(Base):
     changed_by: Mapped[UUID | None] = mapped_column(ForeignKey("app_user.id"), nullable=True)
 
 
+EDIT_FIELDS = "('name', 'quantity', 'serial_number', 'activated_on', 'gross_value')"
+
+
+class AssetEdit(Base):
+    __tablename__ = "asset_edit"
+    __table_args__ = (
+        CheckConstraint(f"field IN {EDIT_FIELDS}", name="ck_asset_edit_field"),
+        CheckConstraint("old_value IS DISTINCT FROM new_value", name="ck_asset_edit_differs"),
+        Index("ix_asset_edit_asset", "asset_id", "changed_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    asset_id: Mapped[UUID] = mapped_column(ForeignKey("asset.id"), nullable=False)
+    field: Mapped[str] = mapped_column(Text, nullable=False)
+    old_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    new_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    changed_by: Mapped[UUID | None] = mapped_column(ForeignKey("app_user.id"), nullable=True)
+
+
 class AppUser(Base):
     __tablename__ = "app_user"
     __table_args__ = (
@@ -263,6 +287,7 @@ class AppUser(Base):
             "role IN ('ADMIN', 'LELTAROZO', 'OLVASO')",
             name="ck_app_user_role",
         ),
+        Index("uq_app_user_email", text("lower(email)"), unique=True),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -273,6 +298,8 @@ class AppUser(Base):
         nullable=False,
         server_default=text("true"),
     )
+    email: Mapped[str | None] = mapped_column(Text, nullable=True)
+    password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class InventoryPeriod(Base):
