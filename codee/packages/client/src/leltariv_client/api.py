@@ -6,7 +6,7 @@ from urllib.parse import quote
 from uuid import UUID, uuid4
 
 import httpx
-from leltariv_contracts.admin import ImportResult, RestoreResult, SnapshotOut
+from leltariv_contracts.admin import ImportResult, RestoreResult, SnapshotDbOut, SnapshotOut
 from leltariv_contracts.assets import (
     AssetDetail,
     AssetListItem,
@@ -79,6 +79,8 @@ class ApiClient(Protocol):
     def get_snapshots(self, token: str) -> list[SnapshotOut]: ...
     def create_snapshot(self, token: str, label: str | None) -> SnapshotOut: ...
     def restore_snapshot(self, token: str, file_name: str) -> RestoreResult: ...
+    def get_snapshot_db(self, token: str) -> SnapshotDbOut | None: ...
+    def fix_snapshot_db(self, token: str) -> SnapshotDbOut: ...
     def get_periods(self, token: str) -> list[PeriodOut]: ...
     def create_period(self, token: str, name: str, year: int) -> PeriodOut: ...
     def close_period(self, token: str, period_id: UUID) -> PeriodOut: ...
@@ -294,6 +296,21 @@ class HttpApiClient:
             timeout=LONG_TIMEOUT_SECONDS,
         )
         return RestoreResult.model_validate(payload)
+
+    def get_snapshot_db(self, token: str) -> SnapshotDbOut | None:
+        payload = self._request("GET", "/snapshot-db", token=token)
+        return SnapshotDbOut.model_validate(payload) if payload else None
+
+    def fix_snapshot_db(self, token: str) -> SnapshotDbOut:
+        payload = self._request(
+            "POST", "/snapshot-db", token=token, json={"label": None}, timeout=LONG_TIMEOUT_SECONDS
+        )
+        return SnapshotDbOut.model_validate(payload)
+
+    def is_read_only(self) -> bool:
+        """A csak olvasható (rögzített pillanatképet mutató) szerverpéldányhoz kapcsolódtunk-e."""
+        response = self._client.get("/health")
+        return response.is_success and response.json().get("mode") == "read_only"
 
     def get_periods(self, token: str) -> list[PeriodOut]:
         payload = self._request("GET", "/periods", token=token)

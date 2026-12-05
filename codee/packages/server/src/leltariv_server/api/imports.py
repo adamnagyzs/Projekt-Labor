@@ -15,8 +15,8 @@ from leltariv_infrastructure.db.session import get_db_session
 from openpyxl.utils.exceptions import InvalidFileException
 from sqlalchemy.orm import Session
 
-from leltariv_server.api.snapshots import save_snapshot
-from leltariv_server.dependencies import require_admin
+from leltariv_server.api.snapshots import dump_live, fix_snapshot_db, save_snapshot
+from leltariv_server.dependencies import require_admin, require_writable
 
 router = APIRouter(prefix="/api/v1", tags=["imports"])
 
@@ -37,6 +37,7 @@ def import_xlsx(
     content: Annotated[bytes, Body(media_type="application/octet-stream")],
     file_name: str = Query(min_length=1, max_length=200),
     _admin: object = Depends(require_admin),  # noqa: B008
+    _writable: None = Depends(require_writable),  # noqa: B008
     session: Session = Depends(get_db_session),  # noqa: B008
 ) -> ImportResult:
     if len(content) > MAX_UPLOAD_BYTES:
@@ -46,11 +47,11 @@ def import_xlsx(
         )
 
     # Az import előtti állapot mentése: ha a lista rossz volt, ebből visszaállítható.
-    snapshot = save_snapshot("import-elott")
+    before = dump_live()
+    snapshot = save_snapshot("import-elott", before)
     try:
         report = import_file(session, BytesIO(content), file_name)
         link_accessories(session)
-        session.commit()
     except (BadZipFile, InvalidFileException, ValueError) as exc:
         session.rollback()
         snapshot.unlink()  # nem változott semmi, nincs mit visszavonni
@@ -59,6 +60,17 @@ def import_xlsx(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=detail,
         ) from exc
+
+    # A pillanatkép-adatbázisba is az import előtti állapot kerül, de csak sikeres import
+    # után: egy hibás fájl nem írhatja felül a korábbi rögzítést. Ha a rögzítés nem
+    # sikerül, az import sem kerül be, hogy a régi állapot biztosan meglegyen.
+    try:
+        fix_snapshot_db(f"import előtt ({file_name})", before)
+    except HTTPException:
+        session.rollback()
+        snapshot.unlink()
+        raise
+    session.commit()
 
     return ImportResult(
         file_name=file_name,

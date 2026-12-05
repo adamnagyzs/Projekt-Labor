@@ -11,11 +11,15 @@ load_dotenv()
 
 config = context.config
 
-if config.config_file_name is not None:
+# A futó szerverből hívva ne írja felül a szerver naplózási beállításait.
+if config.config_file_name is not None and "database_url" not in config.attributes:
     fileConfig(config.config_file_name)
 
-database_url = os.environ["DATABASE_URL"]
-config.set_main_option("sqlalchemy.url", database_url)
+# A pillanatkép-adatbázis sémáját a szerver programból hozza naprakészre (lásd
+# leltariv_infrastructure.db.snapshot_db), és a címét így adja át; egyébként a .env-ből jön.
+database_url = config.attributes.get("database_url") or os.environ["DATABASE_URL"]
+# A configparser a %-ot behelyettesítésnek venné (a host-listában %3A áll), ezért duplázzuk.
+config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
 
 target_metadata = Base.metadata
 

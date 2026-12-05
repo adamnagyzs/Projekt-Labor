@@ -3,7 +3,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from leltariv_client.pages.admin import AdminPage
-from leltariv_contracts.admin import RestoreResult, SnapshotOut
+from leltariv_contracts.admin import RestoreResult, SnapshotDbOut, SnapshotOut
 from leltariv_contracts.inventory import PeriodOut
 from PySide6.QtWidgets import QMessageBox
 from pytestqt.qtbot import QtBot
@@ -61,6 +61,20 @@ class AdminTestApi:
         return RestoreResult(
             file_name=file_name, rows={"asset": 3620}, backup="2026-10-20_12-00-00.json"
         )
+
+    snapshot_db: SnapshotDbOut | None = None
+
+    def get_snapshot_db(self, token: str) -> SnapshotDbOut | None:
+        return self.snapshot_db
+
+    def fix_snapshot_db(self, token: str) -> SnapshotDbOut:
+        self.snapshot_db = SnapshotDbOut(
+            database="leltariv_snapshot",
+            fixed_at=datetime(2026, 11, 9, 19, 0, tzinfo=UTC),
+            label="kézi rögzítés",
+            rows=11214,
+        )
+        return self.snapshot_db
 
 
 def open_page(qtbot: QtBot) -> tuple[AdminPage, AdminTestApi]:
@@ -145,3 +159,20 @@ def test_active_period_can_be_closed_then_a_new_one_opened(
     qtbot.waitUntil(lambda: page.close_period_button.isEnabled())
     assert api.periods[0].name == "2027. évi leltár"
     assert "Aktív: 2027. évi leltár" in page.period_label.text()
+
+
+def test_snapshot_db_is_fixed_after_confirmation(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page, api = open_page(qtbot)
+    qtbot.waitUntil(lambda: "Még nincs rögzített állapot" in page.snapshot_db_label.text())
+
+    monkeypatch.setattr(QMessageBox, "question", answer_no)
+    page.fix_button.click()
+    assert api.snapshot_db is None
+
+    monkeypatch.setattr(QMessageBox, "question", answer_yes)
+    page.fix_button.click()
+    qtbot.waitUntil(lambda: "11214 sor" in page.snapshot_db_label.text())
+    assert "kézi rögzítés" in page.snapshot_db_label.text()
+    assert "8001" in page.snapshot_db_label.text()

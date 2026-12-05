@@ -24,7 +24,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-HEALTH_URL = "http://127.0.0.1:8000/health"
+SERVER_PORT = 8000
+#: a rögzített pillanatkép-adatbázist mutató, csak olvasható szerverpéldány
+SNAPSHOT_SERVER_PORT = 8001
+HEALTH_URL = f"http://127.0.0.1:{SERVER_PORT}/health"
 SERVER_START_TIMEOUT = 90
 CONFIG_NAME = "leltariv-utvonal.txt"
 
@@ -146,7 +149,9 @@ def start_database(workspace: Path) -> None:
     if run([docker, "compose", "up", "-d", "--wait"], workspace) != 0:
         raise SystemExit(
             "\nA konténerek nem indultak el.\n"
-            "Fut a Docker (Rancher Desktop)? Indítsd el, és próbáld újra."
+            "Fut a Docker (Rancher Desktop)? Indítsd el, és próbáld újra.\n"
+            "Ha a fenti üzenet szerint egy adatbázis-konténer azért nem indul, mert a társa már\n"
+            "primary (átállás után), építsd újra: uv run python scripts/replika.py ujraepit db"
         )
 
 
@@ -207,28 +212,47 @@ def main() -> None:
     prepare_database(uv, workspace)
 
     print("Szerver indítása...")
-    server = subprocess.Popen(
-        [uv, "run", "uvicorn", "leltariv_server.main:app", "--host", "127.0.0.1", "--port", "8000"],
-        cwd=workspace,
-    )
+    server = start_server(uv, workspace, SERVER_PORT)
+    # A rögzített pillanatkép nézője: ugyanaz a szerver, csak olvasható módban. Ha még nincs
+    # rögzítés, attól még elindul, és bejelentkezéskor ezt mondja.
+    snapshot_server = start_server(uv, workspace, SNAPSHOT_SERVER_PORT, {"SNAPSHOT_VIEW": "true"})
 
     try:
         wait_for_server(server)
-        print("\nKliens indítása. Az ablak bezárásával minden leáll.\n")
+        print(
+            "\nKliens indítása. Az ablak bezárásával minden leáll.\n"
+            f"A rögzített pillanatkép: http://127.0.0.1:{SNAPSHOT_SERVER_PORT} (csak olvasható).\n"
+        )
         run([uv, "run", "python", "-m", "leltariv_client.app"], workspace)
     finally:
-        print("\nSzerver leállítása...")
-        if os.name == "nt":
-            # Windowson a terminate csak az uv-t állítaná le, az alatta futó uvicorn
-            # árván tovább foglalná a 8000-es portot. A taskkill /T a teljes fát leállítja.
-            subprocess.run(["taskkill", "/PID", str(server.pid), "/T", "/F"], capture_output=True)
-        else:
-            server.terminate()
-        try:
-            server.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            server.kill()
+        print("\nSzerverek leállítása...")
+        stop_process(server)
+        stop_process(snapshot_server)
         print("Kész.")
+
+
+def start_server(
+    uv: str, workspace: Path, port: int, extra_env: dict[str, str] | None = None
+) -> subprocess.Popen[bytes]:
+    command = [uv, "run", "uvicorn", "leltariv_server.main:app"]
+    return subprocess.Popen(
+        [*command, "--host", "127.0.0.1", "--port", str(port)],
+        cwd=workspace,
+        env={**os.environ, **(extra_env or {})},
+    )
+
+
+def stop_process(process: subprocess.Popen[bytes]) -> None:
+    if os.name == "nt":
+        # Windowson a terminate csak az uv-t állítaná le, az alatta futó uvicorn
+        # árván tovább foglalná a portot. A taskkill /T a teljes fát leállítja.
+        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True)
+    else:
+        process.terminate()
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
 
 
 if __name__ == "__main__":

@@ -65,6 +65,20 @@ class AdminPage(QWidget):
         self.import_button = QPushButton("SAP-lista importálása…")
         layout.addWidget(self.import_button, alignment=Qt.AlignmentFlag.AlignLeft)
 
+        # --- a rögzített pillanatkép-adatbázis: import után is megmarad a korábbi állapot
+        layout.addWidget(QLabel("<b>Rögzített pillanatkép-adatbázis</b>"))
+        snapshot_db_row = QHBoxLayout()
+        self.snapshot_db_label = QLabel("Betöltés…")
+        self.snapshot_db_label.setWordWrap(True)
+        self.fix_button = QPushButton("Pillanatkép rögzítése")
+        self.fix_button.setToolTip(
+            "A mostani állapot átmásolása a pillanatkép-adatbázisba. Import előtt magától is "
+            "megtörténik. A rögzített állapot a 8001-es szerverhez bejelentkezve nézhető meg."
+        )
+        snapshot_db_row.addWidget(self.snapshot_db_label, 1)
+        snapshot_db_row.addWidget(self.fix_button)
+        layout.addLayout(snapshot_db_row)
+
         layout.addWidget(QLabel("<b>Pillanatképek</b>"))
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["Fájl", "Mentve", "Méret"])
@@ -99,6 +113,7 @@ class AdminPage(QWidget):
         self.save_button.clicked.connect(self._save)
         self.label_input.returnPressed.connect(self._save)
         self.restore_button.clicked.connect(self._restore)
+        self.fix_button.clicked.connect(self._fix_snapshot_db)
         self.close_period_button.clicked.connect(self._close_period)
         self.open_period_button.clicked.connect(self._open_period)
         self.period_name_input.returnPressed.connect(self._open_period)
@@ -107,7 +122,7 @@ class AdminPage(QWidget):
         self._load_snapshots()
 
     def _set_busy(self, busy: bool, message: str = "") -> None:
-        for widget in (self.import_button, self.save_button, self.restore_button):
+        for widget in (self.import_button, self.save_button, self.restore_button, self.fix_button):
             widget.setEnabled(not busy)
         if message:
             self.status_label.setText(message)
@@ -182,6 +197,39 @@ class AdminPage(QWidget):
             size = f"{snapshot.size_bytes / 1024 / 1024:.1f} MB"
             for column, value in enumerate((snapshot.file_name, saved, size)):
                 self.table.setItem(index, column, QTableWidgetItem(value))
+        # a fájlok mellett a rögzített adatbázis is változhatott (import, kézi rögzítés)
+        self._run(self.api.get_snapshot_db, self.token, on_done=self._on_snapshot_db_loaded)
+
+    @Slot(object)
+    def _on_snapshot_db_loaded(self, info) -> None:
+        if info is None:
+            self.snapshot_db_label.setText(
+                "Még nincs rögzített állapot. Az első import előtt magától elkészül."
+            )
+            return
+        fixed = info.fixed_at.astimezone().strftime("%Y.%m.%d. %H:%M")
+        self.snapshot_db_label.setText(
+            f"Rögzítve: {fixed} ({info.label or 'kézi rögzítés'}), {info.rows} sor. "
+            "Megnézhető: bejelentkezés a http://127.0.0.1:8001 címre."
+        )
+
+    @Slot()
+    def _fix_snapshot_db(self) -> None:
+        answer = QMessageBox.question(
+            self,
+            "Pillanatkép rögzítése",
+            "A mostani állapot felülírja a korábban rögzítettet a pillanatkép-adatbázisban. "
+            "A korábbi rögzítés pillanatkép-fájlként nem marad meg.\n\nFolytatod?",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._set_busy(True, "Rögzítés folyamatban…")
+        self._run(self.api.fix_snapshot_db, self.token, on_done=self._on_snapshot_db_fixed)
+
+    @Slot(object)
+    def _on_snapshot_db_fixed(self, info) -> None:
+        self._set_busy(False, f"Rögzítve: {info.rows} sor a(z) {info.database} adatbázisban.")
+        self._on_snapshot_db_loaded(info)
 
     @Slot()
     def _import(self) -> None:
