@@ -64,6 +64,9 @@ class AdminTestApi:
 
     snapshot_db: SnapshotDbOut | None = None
 
+    def get_users(self, token: str) -> list[object]:
+        return []
+
     def get_snapshot_db(self, token: str) -> SnapshotDbOut | None:
         return self.snapshot_db
 

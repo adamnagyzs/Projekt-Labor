@@ -1,4 +1,4 @@
-"""Adminisztráció: leltári időszak, SAP-lista importja és az adatbázis pillanatképei."""
+"""Adminisztráció: leltári időszak, SAP-lista importja, pillanatképek és felhasználók."""
 
 from datetime import date
 from pathlib import Path
@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from leltariv_client.pages.users import UsersPanel
 from leltariv_client.worker import Worker
 
 
@@ -102,6 +103,9 @@ class AdminPage(QWidget):
         row.addStretch()
         row.addWidget(self.restore_button)
         layout.addLayout(row)
+
+        self.users_panel = UsersPanel(api, token)
+        layout.addWidget(self.users_panel)
 
         self.status_label = QLabel()
         self.status_label.setTextFormat(Qt.TextFormat.PlainText)

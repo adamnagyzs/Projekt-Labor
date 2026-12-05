@@ -1,7 +1,8 @@
 from uuid import UUID
 
 from leltariv_contracts.assets import STATUS_LABELS
-from PySide6.QtCore import QThreadPool
+from leltariv_contracts.auth import can
+from PySide6.QtCore import Qt, QThreadPool
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from leltariv_client.asset_edit_dialog import AssetEditDialog
 from leltariv_client.status_dialog import StatusDialog
 from leltariv_client.worker import Worker
 
@@ -24,11 +26,12 @@ from leltariv_client.worker import Worker
 class AssetDetailDialog(QDialog):
     """Egy eszköz adatlapja: kódok, tartozékok, típus, felelős, állapot és előzmények."""
 
-    def __init__(self, api, token, asset_id, parent=None):
+    def __init__(self, api, token, asset_id, parent=None, role=None):
         super().__init__(parent)
         self.api = api
         self.token = token
         self.asset_id = asset_id
+        self.role = role
         self.loaded_accessories = []
         self.current_detail = None
         #: mentettek-e az adatlapon; a lista ebből tudja, kell-e újratöltenie
@@ -40,8 +43,13 @@ class AssetDetailDialog(QDialog):
         self.resize(550, 750)
 
         layout = QVBoxLayout(self)
+        info_layout = QHBoxLayout()
         self.info_label = QLabel("Adatok betöltése folyamatban...")
-        layout.addWidget(self.info_label)
+        info_layout.addWidget(self.info_label, 1)
+        self.btn_edit = QPushButton("Szerkesztés…")
+        self.btn_edit.clicked.connect(self.open_edit_dialog)
+        info_layout.addWidget(self.btn_edit, alignment=Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(info_layout)
 
         status_layout = QHBoxLayout()
         status_layout.addWidget(QLabel("<b>Állapot:</b>"))
@@ -100,6 +108,13 @@ class AssetDetailDialog(QDialog):
         btn_close = QPushButton("Bezárás")
         btn_close.clicked.connect(self.accept)
         layout.addWidget(btn_close)
+
+        can_edit = self.allowed("asset.edit")
+        for widget in (self.btn_edit, self.btn_save_type, self.btn_new_type, self.btn_save_resp):
+            widget.setVisible(can_edit)
+        self.type_combo.setEnabled(can_edit)
+        self.resp_combo.setEnabled(can_edit)
+        self.btn_change_status.setVisible(self.allowed("status"))
 
         self.load_metadata_and_asset()
 
@@ -203,6 +218,15 @@ class AssetDetailDialog(QDialog):
             line = f"{time_str} · {entry.text}{by_str}"
             self.history_list.addItem(line)
 
+    def allowed(self, permission):
+        return self.role is None or can(self.role, permission)
+
+    def open_edit_dialog(self):
+        dialog = AssetEditDialog(self.api, self.token, self.asset_id, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.saved = True
+            self.load_asset_details()
+
     def open_status_dialog(self):
         # Dani ablaka: kötelező indoklás, és a mentés alatt nem zárható be
         current = self.current_detail.status if self.current_detail is not None else "ACTIVE"
@@ -275,4 +299,4 @@ class AssetDetailDialog(QDialog):
         row = self.accessories_list.row(item)
         if row < len(self.loaded_accessories):
             acc_id = self.loaded_accessories[row].id
-            AssetDetailDialog(self.api, self.token, acc_id, self.parent()).exec()
+            AssetDetailDialog(self.api, self.token, acc_id, self.parent(), self.role).exec()
