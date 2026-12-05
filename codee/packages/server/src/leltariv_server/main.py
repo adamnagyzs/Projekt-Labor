@@ -25,6 +25,7 @@ from leltariv_server.dependencies import READ_ONLY_DETAIL
 
 #: a Postgres hibakódja, ha csak olvasható tranzakcióban írnának
 READ_ONLY_SQLSTATE = "25006"
+UNEXPECTED_DETAIL = "Váratlan hiba történt, próbáld újra."
 
 app = FastAPI(
     title="Leltárív API",
@@ -63,4 +64,10 @@ async def database_error(_request: Request, exc: DBAPIError) -> JSONResponse:
             },
         )
     logging.getLogger("uvicorn.error").error("Adatbázishiba", exc_info=exc)
-    return JSONResponse(status_code=500, content={"detail": "Belső adatbázishiba."})
+    return JSONResponse(status_code=500, content={"detail": UNEXPECTED_DETAIL})
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(_request: Request, exc: Exception) -> JSONResponse:
+    logging.getLogger("uvicorn.error").error("Váratlan hiba", exc_info=exc)
+    return JSONResponse(status_code=500, content={"detail": UNEXPECTED_DETAIL})
