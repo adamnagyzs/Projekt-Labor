@@ -141,3 +141,19 @@ class ComparisonOut(BaseModel):
     rows: list[ComparisonRow]
     foreign: list[ForeignFind]
     unknown: list[UnknownCode]
+
+
+class ZoneOverview(BaseModel):
+    """Egy körzet az Áttekintés és a Riportok oldalon."""
+
+    zone_code: str
+    #: ugyanaz, mint az összehasonlításban
+    summary: ComparisonSummary
+    #: a körzet legutóbbi, vissza nem vont beolvasása az időszakban
+    last_scan_at: datetime | None = None
+
+
+class PeriodOverview(BaseModel):
+    period: PeriodOut
+    #: körzetkód szerint rendezve
+    zones: list[ZoneOverview]

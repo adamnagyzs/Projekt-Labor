@@ -102,3 +102,39 @@ def test_scan_quantity_bounds() -> None:
     assert ScanCreate(raw_code="024540").quantity == 1
     with pytest.raises(ValidationError):
         ScanCreate(raw_code="024540", quantity=0)
+
+
+def test_asset_filter_sends_only_what_is_set() -> None:
+    from decimal import Decimal
+
+    from leltariv_contracts.filters import AssetFilter
+
+    assert AssetFilter().query_params() == {}
+    params = AssetFilter(
+        zone="262",
+        main_only=True,
+        value_min=Decimal("1000000"),
+        activated_from=date(2020, 1, 1),
+        period_result="MISSING",
+    ).query_params()
+    assert params == {
+        "zone": "262",
+        "main_only": "true",
+        "value_min": "1000000",
+        "activated_from": "2020-01-01",
+        "period_result": "MISSING",
+    }
+
+
+def test_asset_create_needs_numeric_asset_number() -> None:
+    from leltariv_contracts.assets import AssetCreate
+
+    assert AssetCreate(asset_number="3021345", name="Szék", zone_code="262").sub_number == 0
+    with pytest.raises(ValidationError):
+        AssetCreate(asset_number="30-21", name="Szék", zone_code="262")
+
+
+def test_user_update_keeps_only_what_was_sent() -> None:
+    from leltariv_contracts.auth import UserUpdate
+
+    assert UserUpdate(is_active=False).model_dump(exclude_unset=True) == {"is_active": False}
