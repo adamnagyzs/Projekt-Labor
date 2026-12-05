@@ -28,6 +28,16 @@ Kell hozzá: Git, [uv](https://docs.astral.sh/uv/) és futó Rancher Desktop (do
 
 Ez az egy parancs mindent elvégez: beállítások (`.env`, ha még nincs), Python és csomagok, adatbázis, séma, adatok betöltése (csak ha még üres), szerver és kliens. Első alkalommal kb. 1–2 perc, utána kb. 10 másodperc. A kliens bezárásával a szerver is leáll.
 
-Belépés: szerver címe `http://127.0.0.1:8000`, az e-mail és a jelszó a `.env` `DEMO_USER_EMAIL` és `DEMO_USER_PASSWORD` sora.
+Belépés: szerver címe `http://127.0.0.1:8000`, a jelszó a `.env` `DEMO_USER_PASSWORD` sora. Három demófelhasználó van, mindhárom ugyanazzal a jelszóval:
+
+| E-mail | Szerepkör | Mit tehet |
+|---|---|---|
+| `admin@leltariv.local` | Rendszergazda | mindent: import, időszak, eszköz felvétele és módosítása, felhasználók |
+| `leltarozo@leltariv.local` | Leltározó | beolvasás és visszavonás, állapotváltás, helyiség, címke |
+| `olvaso@leltariv.local` | Olvasó | csak olvasás: lista, adatlap, összehasonlítás, riport, export |
+
+## A 11–12. alkalom funkciói
+
+A belépés az adatbázisból megy, a jelszó Argon2-hasítással tárolódik. Felhasználót nem törlünk, csak letiltunk. A szerver minden író végponton ellenőrzi a jogosultságot (hiányzó jognál 403), a kliens el sem mutatja a nem engedett gombot. Új eszköz kézzel is felvehető, az adatlapon szerkeszthető. Minden módosítás bekerül egy csak bővíthető naplóba, így a lezárt időszak összehasonlítása és riportja később sem változik. Az Áttekintés körzetenként mutatja a készültséget. A leltári riport hét munkalapos Excel-fájl, ugyanabból a számításból, mint az Összehasonlítás oldal.
 
 A részletek, a kézi lépések és a hibaelhárítás: [codee/SETUP.md](codee/SETUP.md).
