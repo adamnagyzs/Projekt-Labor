@@ -6,6 +6,7 @@ from leltariv_infrastructure.db.session import READ_ONLY
 from leltariv_infrastructure.db.snapshot_db import is_missing_database
 from sqlalchemy.exc import DBAPIError
 
+from leltariv_server.api.asset_edits import router as asset_edits_router
 from leltariv_server.api.asset_types import router as asset_types_router
 from leltariv_server.api.assets import router as assets_router
 from leltariv_server.api.auth import router as auth_router
@@ -18,6 +19,7 @@ from leltariv_server.api.persons import router as persons_router
 from leltariv_server.api.rooms import router as rooms_router
 from leltariv_server.api.snapshots import router as snapshots_router
 from leltariv_server.api.statuses import router as statuses_router
+from leltariv_server.api.users import router as users_router
 from leltariv_server.api.zones import router as zones_router
 from leltariv_server.dependencies import READ_ONLY_DETAIL
 
@@ -34,6 +36,7 @@ app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(zones_router)
 app.include_router(assets_router)
+app.include_router(asset_edits_router)
 app.include_router(asset_types_router)
 app.include_router(inventory_router)
 app.include_router(rooms_router)
@@ -43,6 +46,7 @@ app.include_router(snapshots_router)
 app.include_router(periods_router)
 app.include_router(history_router)
 app.include_router(statuses_router)
+app.include_router(users_router)
 
 
 @app.exception_handler(DBAPIError)

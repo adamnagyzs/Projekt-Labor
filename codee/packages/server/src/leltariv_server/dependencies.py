@@ -41,16 +41,6 @@ def require_writable() -> None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=READ_ONLY_DETAIL)
 
 
-def require_admin(user: AppUser = Depends(require_current_user)) -> AppUser:  # noqa: B008
-    """Csak rendszergazda: az import és a visszatöltés az egész adatbázist érinti."""
-    if user.role != "ADMIN":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Ehhez rendszergazdai jogosultság kell.",
-        )
-    return user
-
-
 FORBIDDEN_DETAIL = "Ehhez nincs jogosultságod."
 
 

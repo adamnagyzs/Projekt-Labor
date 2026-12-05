@@ -27,6 +27,7 @@ from leltariv_infrastructure.db.models import (
     Room,
 )
 from leltariv_infrastructure.db.session import SessionLocal
+from leltariv_server.services.passwords import hash_password
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
@@ -198,24 +199,36 @@ def get_or_create_period(session: Session) -> InventoryPeriod:
     return period
 
 
-def seed_users(session: Session) -> None:
-    users = (
-        ("Rendszergazda", "ADMIN"),
-        ("Leltározó", "LELTAROZO"),
-        ("Olvasó", "OLVASO"),
-    )
+DEMO_USERS = (
+    ("Rendszergazda", "ADMIN", "admin@leltariv.local"),
+    ("Leltározó", "LELTAROZO", "leltarozo@leltariv.local"),
+    ("Olvasó", "OLVASO", "olvaso@leltariv.local"),
+)
 
-    for display_name, role in users:
-        existing = session.scalar(select(AppUser).where(AppUser.role == role))
-        if existing is None:
-            session.add(
-                AppUser(
-                    id=uuid4(),
-                    display_name=display_name,
-                    role=role,
-                    is_active=True,
-                )
+
+def seed_users(session: Session) -> int:
+    password = os.environ.get("DEMO_USER_PASSWORD")
+    if not password:
+        raise SystemExit(
+            "A .env DEMO_USER_PASSWORD sora üres: ezzel kapnak jelszót a demófelhasználók."
+        )
+
+    changed = 0
+    for display_name, role, email in DEMO_USERS:
+        user = session.scalar(select(AppUser).where(func.lower(AppUser.email) == email))
+        if user is None:
+            user = session.scalar(
+                select(AppUser).where(AppUser.role == role, AppUser.email.is_(None))
             )
+        if user is None:
+            user = AppUser(id=uuid4(), display_name=display_name, role=role, is_active=True)
+            session.add(user)
+        if user.email is None or user.password_hash is None:
+            user.email = email
+            user.password_hash = hash_password(password)
+            changed += 1
+    session.flush()
+    return changed
 
 
 def get_source_dir() -> Path:
@@ -264,12 +277,14 @@ def main() -> None:
             rooms_created = seed_demo_rooms(session)
             persons_created, assigned = seed_demo_responsibles(session)
             statuses_created = seed_demo_statuses(session)
+            users_changed = seed_users(session)
             session.commit()
 
             print(f"Az adatbázis már be van töltve ({loaded} eszköz), az Excel-import kihagyva.")
             print(f"Új demóhelyiségek: {rooms_created}.")
             print(f"Új demófelelősök: {persons_created}, új hozzárendelés: {assigned}.")
             print(f"Új demóállapotok: {statuses_created}.")
+            print(f"Új vagy kiegészített demófelhasználók: {users_changed}.")
             return
 
         get_or_create_period(session)

@@ -156,6 +156,12 @@ def serial_number_can_be_code(serial_number: str | None) -> bool:
 
 def asset_codes_for(asset: SourceAsset) -> list[tuple[str, str, bool]]:
     """Kereshető, zónán belül egyedi kódok: kód, típus, elsődleges-e."""
+    return code_list(asset.inventory_number, asset.asset_number, asset.serial_number)
+
+
+def code_list(
+    inventory_number: str | None, asset_number: str, serial_number: str | None
+) -> list[tuple[str, str, bool]]:
     codes: list[tuple[str, str, bool]] = []
     seen_normalized_codes: set[str] = set()
 
@@ -167,14 +173,13 @@ def asset_codes_for(asset: SourceAsset) -> list[tuple[str, str, bool]]:
         seen_normalized_codes.add(normalized)
         codes.append((code, code_type, is_primary))
 
-    if asset.inventory_number is not None:
-        add_code(asset.inventory_number, "LELTARSZAM", True)
+    if inventory_number is not None:
+        add_code(inventory_number, "LELTARSZAM", True)
 
-    add_code(asset.asset_number, "ESZKOZSZAM", False)
+    add_code(asset_number, "ESZKOZSZAM", False)
 
-    if serial_number_can_be_code(asset.serial_number):
-        assert asset.serial_number is not None
-        add_code(asset.serial_number, "GYARI_SZAM", False)
+    if serial_number is not None and serial_number_can_be_code(serial_number):
+        add_code(serial_number, "GYARI_SZAM", False)
 
     return codes
 
@@ -212,19 +217,32 @@ def get_or_create_asset_type(
     return asset_type
 
 
+def new_asset_code(
+    asset: Asset, zone_id: int, code: str, code_type: str, is_primary: bool
+) -> AssetCode:
+    return AssetCode(
+        id=uuid4(),
+        asset_id=asset.id,
+        zone_id=zone_id,
+        code=code,
+        code_normalized=normalize_code(code),
+        code_type=code_type,
+        is_primary=is_primary,
+    )
+
+
 def create_asset_codes(
     session: Session,
     *,
     asset: Asset,
     zone: InventoryZone,
-    source_asset: SourceAsset,
+    codes: list[tuple[str, str, bool]],
 ) -> None:
-    for code, code_type, is_primary in asset_codes_for(source_asset):
-        code_normalized = normalize_code(code)
+    for code, code_type, is_primary in codes:
         existing = session.scalar(
             select(AssetCode).where(
                 AssetCode.zone_id == zone.id,
-                AssetCode.code_normalized == code_normalized,
+                AssetCode.code_normalized == normalize_code(code),
             )
         )
 
@@ -233,17 +251,7 @@ def create_asset_codes(
             # A korábbi importált rekord megmarad, a későbbi ütköző kód kimarad.
             continue
 
-        session.add(
-            AssetCode(
-                id=uuid4(),
-                asset_id=asset.id,
-                zone_id=zone.id,
-                code=code,
-                code_normalized=code_normalized,
-                code_type=code_type,
-                is_primary=is_primary,
-            )
-        )
+        session.add(new_asset_code(asset, zone.id, code, code_type, is_primary))
 
 
 def import_file(session: Session, source: Path | IO[bytes], file_name: str) -> ImportReport:
@@ -314,7 +322,9 @@ def import_file(session: Session, source: Path | IO[bytes], file_name: str) -> I
                 session.add(asset)
                 session.flush()
 
-                create_asset_codes(session, asset=asset, zone=zone, source_asset=source_asset)
+                create_asset_codes(
+                    session, asset=asset, zone=zone, codes=asset_codes_for(source_asset)
+                )
 
             report.rows_ok += 1
 

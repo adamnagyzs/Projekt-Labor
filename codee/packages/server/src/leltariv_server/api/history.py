@@ -12,6 +12,7 @@ from leltariv_contracts.assets import STATUS_LABELS, HistoryEntry
 from leltariv_infrastructure.db.models import (
     AppUser,
     Asset,
+    AssetEdit,
     AssetResponsible,
     AssetStatusChange,
     ImportBatch,
@@ -49,6 +50,19 @@ def scan_text(result: str, quantity: int, zone_code: str, room: str | None) -> s
     return f"Beolvasva {where}: {quantity} db."
 
 
+EDIT_LABELS = {
+    "name": "Megnevezés",
+    "quantity": "Darabszám",
+    "serial_number": "Gyári szám",
+    "activated_on": "Aktiválás",
+    "gross_value": "Bruttó érték",
+}
+
+
+def edit_text(field: str, old: str | None, new: str | None) -> str:
+    return f"{EDIT_LABELS.get(field, field)}: {old or '–'} → {new or '–'}"
+
+
 def user_name(user: AppUser | None) -> str | None:
     return user.display_name if user is not None else None
 
@@ -75,11 +89,22 @@ def get_asset_history(
     if asset.created_at is not None:
         batch = session.get(ImportBatch, asset.import_batch_id) if asset.import_batch_id else None
         source = f" ({batch.file_name} importjával)" if batch and batch.file_name else ""
+        text = (
+            f"Felvéve a nyilvántartásba{source}." if asset.import_batch_id else "Felvétel kézzel."
+        )
+        entries.append(HistoryEntry(at=asset.created_at, kind="CREATED", text=text))
+
+    for edit, user in session.execute(
+        select(AssetEdit, AppUser)
+        .join(AppUser, AssetEdit.changed_by == AppUser.id, isouter=True)
+        .where(AssetEdit.asset_id == asset_id)
+    ):
         entries.append(
             HistoryEntry(
-                at=asset.created_at,
-                kind="CREATED",
-                text=f"Felvéve a nyilvántartásba{source}.",
+                at=edit.changed_at,
+                kind="EDIT",
+                text=edit_text(edit.field, edit.old_value, edit.new_value),
+                by=user_name(user),
             )
         )
 

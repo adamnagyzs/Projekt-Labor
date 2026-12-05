@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 
 from leltariv_server.api.assets import asset_list_item, primary_inventory_numbers
 from leltariv_server.api.rooms import room_label
-from leltariv_server.dependencies import require_current_user
+from leltariv_server.dependencies import require_permission
 
 router = APIRouter(prefix="/api/v1", tags=["inventory"])
 
@@ -128,7 +128,7 @@ def scan_response(
 )
 def create_session(
     request: SessionCreate,
-    current_user: AppUser = Depends(require_current_user),  # noqa: B008
+    current_user: AppUser = Depends(require_permission("scan")),  # noqa: B008
     session: Session = Depends(get_db_session),  # noqa: B008
 ) -> SessionOut:
     zone = session.scalar(select(InventoryZone).where(InventoryZone.code == request.zone_code))
@@ -167,7 +167,7 @@ def create_session(
 def create_scan(
     session_id: UUID,
     request: ScanCreate,
-    current_user: AppUser = Depends(require_current_user),  # noqa: B008
+    current_user: AppUser = Depends(require_permission("scan")),  # noqa: B008
     session: Session = Depends(get_db_session),  # noqa: B008
 ) -> ScanOut:
     inventory_session = open_session(session, session_id)
@@ -252,7 +252,7 @@ def create_scan(
 def undo_scan(
     session_id: UUID,
     scan_id: UUID,
-    current_user: AppUser = Depends(require_current_user),  # noqa: B008
+    current_user: AppUser = Depends(require_permission("scan")),  # noqa: B008
     session: Session = Depends(get_db_session),  # noqa: B008
 ) -> ScanOut:
     inventory_session = open_session(session, session_id)
@@ -314,7 +314,7 @@ def undo_scan(
 )
 def close_session(
     session_id: UUID,
-    _current_user: AppUser = Depends(require_current_user),  # noqa: B008
+    _current_user: AppUser = Depends(require_permission("scan")),  # noqa: B008
     session: Session = Depends(get_db_session),  # noqa: B008
 ) -> SessionOut:
     inventory_session = session.get(InventorySession, session_id)

@@ -32,6 +32,7 @@ from leltariv_domain.comparison import (
 )
 from leltariv_infrastructure.db.models import (
     Asset,
+    AssetEdit,
     AssetStatusChange,
     InventoryPeriod,
     InventorySession,
@@ -125,6 +126,24 @@ def build_comparison(
             )
         )
 
+    quantities_at_close: dict[UUID, int] = {}
+    if period.closed_at is not None:
+        quantities_at_close = {
+            asset_id: int(old)
+            for asset_id, old in session.execute(
+                select(AssetEdit.asset_id, AssetEdit.old_value)
+                .join(Asset, AssetEdit.asset_id == Asset.id)
+                .where(
+                    Asset.zone_id == zone.id,
+                    AssetEdit.field == "quantity",
+                    AssetEdit.changed_at > period.closed_at,
+                )
+                .order_by(AssetEdit.asset_id, AssetEdit.changed_at)
+                .distinct(AssetEdit.asset_id)
+            )
+            if old is not None
+        }
+
     # Eszközönként a beolvasott darab az időszakban, bármelyik körzet munkamenetéből.
     counted: dict[UUID, int] = {
         asset_id: int(total)
@@ -166,7 +185,7 @@ def build_comparison(
     rows: list[ComparisonRow] = []
     for asset in assets:
         status = status_at(cast(AssetStatus, asset.status), changes[asset.id], as_of)
-        expected = expected_quantity(status, asset.quantity)
+        expected = expected_quantity(status, quantities_at_close.get(asset.id, asset.quantity))
         got = counted.get(asset.id, 0)
         if expected == 0 and got == 0:
             continue  # nem aktív és nem is került elő: nem része a leltárnak

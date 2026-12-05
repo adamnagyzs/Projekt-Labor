@@ -5,7 +5,7 @@ from leltariv_contracts.auth import LoginRequest, LoginResponse, Role
 from leltariv_infrastructure.db.session import get_db_session
 from sqlalchemy.orm import Session
 
-from leltariv_server.services.auth import local_login
+from leltariv_server.services.auth import login as check_login
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
@@ -19,8 +19,7 @@ def login(
     request: LoginRequest,
     session: Session = Depends(get_db_session),  # noqa: B008
 ) -> LoginResponse:
-    """Lokális demólogin vagy később GoTrue-n keresztüli hitelesítés."""
-    access_token, refresh_token, user = local_login(
+    access_token, refresh_token, user = check_login(
         request.email,
         request.password,
         session,

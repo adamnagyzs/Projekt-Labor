@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from leltariv_server.api.assets import asset_detail
-from leltariv_server.dependencies import require_current_user
+from leltariv_server.dependencies import require_current_user, require_permission
 
 router = APIRouter(prefix="/api/v1", tags=["persons"])
 
@@ -37,7 +37,7 @@ def list_persons(
 def set_responsible(
     asset_id: UUID,
     payload: ResponsibleSet,
-    current_user: AppUser = Depends(require_current_user),  # noqa: B008
+    current_user: AppUser = Depends(require_permission("asset.edit")),  # noqa: B008
     session: Session = Depends(get_db_session),  # noqa: B008
 ) -> AssetDetail:
     if session.get(Asset, asset_id) is None:

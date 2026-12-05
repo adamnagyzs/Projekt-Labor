@@ -24,7 +24,7 @@ from leltariv_infrastructure.db.snapshot import dump, restore
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from leltariv_server.dependencies import require_admin, require_writable
+from leltariv_server.dependencies import require_permission, require_writable
 
 router = APIRouter(prefix="/api/v1", tags=["snapshots"])
 
@@ -84,7 +84,7 @@ def save_snapshot(label: str | None, data: dict[str, Any] | None = None) -> Path
     response_model=list[SnapshotOut],
     summary="A mentett pillanatképek, a legfrissebb elöl",
 )
-def list_snapshots(_admin: object = Depends(require_admin)) -> list[SnapshotOut]:  # noqa: B008
+def list_snapshots(_admin: object = Depends(require_permission("admin"))) -> list[SnapshotOut]:  # noqa: B008
     paths = sorted(snapshot_dir().glob("*.json"), key=lambda p: p.name, reverse=True)
     return [snapshot_out(path) for path in paths]
 
@@ -97,7 +97,7 @@ def list_snapshots(_admin: object = Depends(require_admin)) -> list[SnapshotOut]
 )
 def create_snapshot(
     payload: SnapshotCreate,
-    _admin: object = Depends(require_admin),  # noqa: B008
+    _admin: object = Depends(require_permission("admin")),  # noqa: B008
     _writable: None = Depends(require_writable),  # noqa: B008
 ) -> SnapshotOut:
     return snapshot_out(save_snapshot(payload.label))
@@ -129,7 +129,7 @@ def fix_snapshot_db(label: str | None, data: dict[str, Any] | None = None) -> Sn
     response_model=SnapshotDbOut | None,
     summary="A rögzített pillanatkép-adatbázis adatai (null, ha még nem volt rögzítés)",
 )
-def get_snapshot_db(_admin: object = Depends(require_admin)) -> SnapshotDbOut | None:  # noqa: B008
+def get_snapshot_db(_admin: object = Depends(require_permission("admin"))) -> SnapshotDbOut | None:  # noqa: B008
     info = snapshot_db.read_info(LIVE_DATABASE_URL)
     return snapshot_db_out(info) if info else None
 
@@ -141,7 +141,7 @@ def get_snapshot_db(_admin: object = Depends(require_admin)) -> SnapshotDbOut | 
 )
 def create_snapshot_db(
     payload: SnapshotCreate,
-    _admin: object = Depends(require_admin),  # noqa: B008
+    _admin: object = Depends(require_permission("admin")),  # noqa: B008
     _writable: None = Depends(require_writable),  # noqa: B008
 ) -> SnapshotDbOut:
     return fix_snapshot_db(payload.label or "kézi rögzítés")
@@ -154,7 +154,7 @@ def create_snapshot_db(
 )
 def restore_snapshot(
     file_name: str,
-    _admin: object = Depends(require_admin),  # noqa: B008
+    _admin: object = Depends(require_permission("admin")),  # noqa: B008
     _writable: None = Depends(require_writable),  # noqa: B008
     session: Session = Depends(get_db_session),  # noqa: B008
 ) -> RestoreResult:

@@ -62,6 +62,9 @@ class FakeApi:
     def get_snapshot_db(self, token: str) -> None:
         return None
 
+    def get_users(self, token: str) -> list[object]:
+        return []
+
     def get_persons(self, token: str) -> list[PersonOut]:
         self.persons_release.wait(timeout=5)
         # mindig új objektumok, ahogy a szerver válaszából
