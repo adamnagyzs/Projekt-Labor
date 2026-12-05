@@ -10,10 +10,12 @@ from leltariv_server.api.asset_edits import router as asset_edits_router
 from leltariv_server.api.asset_types import router as asset_types_router
 from leltariv_server.api.assets import router as assets_router
 from leltariv_server.api.auth import router as auth_router
+from leltariv_server.api.exports import router as exports_router
 from leltariv_server.api.health import router as health_router
 from leltariv_server.api.history import router as history_router
 from leltariv_server.api.imports import router as imports_router
 from leltariv_server.api.inventory import router as inventory_router
+from leltariv_server.api.labels import router as labels_router
 from leltariv_server.api.periods import router as periods_router
 from leltariv_server.api.persons import router as persons_router
 from leltariv_server.api.rooms import router as rooms_router
@@ -35,6 +37,8 @@ app = FastAPI(
 app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(zones_router)
+# az assets_router előtt kell: különben a /assets/{asset_id} fogná el a /assets/export.xlsx-et
+app.include_router(exports_router)
 app.include_router(assets_router)
 app.include_router(asset_edits_router)
 app.include_router(asset_types_router)
@@ -47,6 +51,7 @@ app.include_router(periods_router)
 app.include_router(history_router)
 app.include_router(statuses_router)
 app.include_router(users_router)
+app.include_router(labels_router)
 
 
 @app.exception_handler(DBAPIError)
