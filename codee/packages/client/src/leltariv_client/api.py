@@ -1,5 +1,6 @@
 import time
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Protocol
 from urllib.parse import quote
@@ -8,25 +9,38 @@ from uuid import UUID, uuid4
 import httpx
 from leltariv_contracts.admin import ImportResult, RestoreResult, SnapshotDbOut, SnapshotOut
 from leltariv_contracts.assets import (
+    AssetCreate,
     AssetDetail,
     AssetListItem,
     AssetPage,
     AssetTypeOut,
+    AssetUpdate,
     HistoryEntry,
     PersonOut,
     StatusChangeOut,
 )
-from leltariv_contracts.auth import LoginRequest, LoginResponse
+from leltariv_contracts.auth import (
+    LoginRequest,
+    LoginResponse,
+    Role,
+    UserCreate,
+    UserOut,
+    UserUpdate,
+)
+from leltariv_contracts.filters import AssetFilter
 from leltariv_contracts.inventory import (
     ComparisonOut,
     ComparisonRow,
     ComparisonSummary,
     ForeignFind,
     PeriodOut,
+    PeriodOverview,
     ScanOut,
     SessionOut,
     UnknownCode,
+    ZoneOverview,
 )
+from leltariv_contracts.labels import LabelRequest
 from leltariv_contracts.rooms import RoomOut
 from leltariv_contracts.zones import ZoneOut
 
@@ -34,26 +48,25 @@ API_PREFIX = "/api/v1"
 TIMEOUT_SECONDS = 10.0
 #: import és visszatöltés: az egész adatbázist érinti, másodpercekig is eltarthat
 LONG_TIMEOUT_SECONDS = 300.0
+#: fájlletöltés (export, riport, címke-PDF): a szerver egyben állítja elő
+DOWNLOAD_TIMEOUT_SECONDS = 60.0
 
 
 class ApiClient(Protocol):
     def login(self, request: LoginRequest) -> LoginResponse: ...
     def get_zones(self, token: str) -> list[ZoneOut]: ...
     def get_assets(
-        self,
-        token: str,
-        zone: str | None,
-        q: str | None,
-        page: int,
-        page_size: int,
-        main_only: bool = False,
-        multi_only: bool = False,
-        field: str = "mind",
-        asset_type_id: int | None = None,
-        room_id: UUID | None = None,
-        person_id: UUID | None = None,
-        status: str | None = None,
+        self, token: str, filters: AssetFilter, page: int, page_size: int
     ) -> AssetPage: ...
+    def export_assets(self, token: str, filters: AssetFilter, path: Path) -> None: ...
+    def create_asset(self, token: str, request: AssetCreate) -> AssetDetail: ...
+    def update_asset(self, token: str, asset_id: UUID, request: AssetUpdate) -> AssetDetail: ...
+    def get_overview(self, token: str, period_id: UUID) -> PeriodOverview: ...
+    def download_report(self, token: str, period_id: UUID, zone_code: str, path: Path) -> None: ...
+    def print_labels(self, token: str, asset_ids: list[UUID], path: Path) -> None: ...
+    def get_users(self, token: str) -> list[UserOut]: ...
+    def create_user(self, token: str, request: UserCreate) -> UserOut: ...
+    def update_user(self, token: str, user_id: UUID, request: UserUpdate) -> UserOut: ...
     def get_asset(self, token: str, asset_id: UUID) -> AssetDetail: ...
     def get_asset_types(self, token: str) -> list[AssetTypeOut]: ...
     def create_asset_type(self, token: str, name: str) -> AssetTypeOut: ...
@@ -105,17 +118,18 @@ class HttpApiClient:
         self.base_url = base_url.rstrip("/")
         self._client = httpx.Client(base_url=self.base_url, timeout=TIMEOUT_SECONDS)
 
-    def _request(
+    def _send(
         self,
         method: str,
         path: str,
         *,
-        token: str | None = None,
-        json: dict[str, object] | None = None,
-        params: dict[str, str | int] | None = None,
-        content: bytes | None = None,
-        timeout: float = TIMEOUT_SECONDS,
-    ) -> object:
+        token: str | None,
+        json: dict[str, object] | None,
+        params: dict[str, str | int] | None,
+        content: bytes | None,
+        timeout: float,
+    ) -> httpx.Response:
+        """Elküldi a kérést, és a sikeres választ adja; minden hiba itt lesz `ValueError`."""
         headers = {"Authorization": f"Bearer {token}"} if token else {}
         if content is not None:
             headers["Content-Type"] = "application/octet-stream"
@@ -136,9 +150,7 @@ class HttpApiClient:
             ) from error
 
         if response.is_success:
-            if response.status_code == 204 or not response.content:
-                return {}
-            return response.json()
+            return response
 
         # A FastAPI hibaválasza {"detail": "..."} — ha mégsem az jön, a státuszt mutatjuk.
         try:
@@ -150,6 +162,51 @@ class HttpApiClient:
             str(detail) if detail else f"A szerver hibát adott: {response.status_code}"
         )
 
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        token: str | None = None,
+        json: dict[str, object] | None = None,
+        params: dict[str, str | int] | None = None,
+        content: bytes | None = None,
+        timeout: float = TIMEOUT_SECONDS,
+    ) -> object:
+        response = self._send(
+            method,
+            path,
+            token=token,
+            json=json,
+            params=params,
+            content=content,
+            timeout=timeout,
+        )
+        if response.status_code == 204 or not response.content:
+            return {}
+        return response.json()
+
+    def _download(
+        self,
+        method: str,
+        path: str,
+        *,
+        token: str,
+        params: dict[str, str | int] | None = None,
+        json: dict[str, object] | None = None,
+    ) -> bytes:
+        """Fájlt kér le (xlsx, pdf): a válasz nyers bájtjait adja, ugyanazzal a hibakezeléssel."""
+        response = self._send(
+            method,
+            path,
+            token=token,
+            json=json,
+            params=params,
+            content=None,
+            timeout=DOWNLOAD_TIMEOUT_SECONDS,
+        )
+        return response.content
+
     def login(self, request: LoginRequest) -> LoginResponse:
         payload = self._request("POST", "/auth/login", json=request.model_dump())
         return LoginResponse.model_validate(payload)
@@ -158,44 +215,70 @@ class HttpApiClient:
         payload = self._request("GET", "/zones", token=token)
         return [ZoneOut.model_validate(zone) for zone in payload]  # type: ignore[union-attr]
 
-    def get_assets(
-        self,
-        token: str,
-        zone: str | None,
-        q: str | None,
-        page: int,
-        page_size: int,
-        main_only: bool = False,
-        multi_only: bool = False,
-        field: str = "mind",
-        asset_type_id: int | None = None,
-        room_id: UUID | None = None,
-        person_id: UUID | None = None,
-        status: str | None = None,
-    ) -> AssetPage:
-        params: dict[str, str | int] = {"page": page, "page_size": page_size}
-        if zone:
-            params["zone"] = zone
-        if q:
-            params["q"] = q
-        # Csak a bekapcsolt szűrő megy át; a szerver alapértéke amúgy is false.
-        if main_only:
-            params["main_only"] = "true"
-        if multi_only:
-            params["multi_only"] = "true"
-        if field != "mind":
-            params["field"] = field
-        if asset_type_id is not None:
-            params["asset_type_id"] = asset_type_id
-        if room_id is not None:
-            params["room_id"] = str(room_id)
-        if person_id is not None:
-            params["person_id"] = str(person_id)
-        if status:
-            params["status"] = status
-
+    def get_assets(self, token: str, filters: AssetFilter, page: int, page_size: int) -> AssetPage:
+        # A query_params() csak a beállított szűrőt adja: a többi a szerver alapértéke.
+        params: dict[str, str | int] = {
+            **filters.query_params(),
+            "page": page,
+            "page_size": page_size,
+        }
         payload = self._request("GET", "/assets", token=token, params=params)
         return AssetPage.model_validate(payload)
+
+    def export_assets(self, token: str, filters: AssetFilter, path: Path) -> None:
+        params: dict[str, str | int] = {**filters.query_params()}
+        path.write_bytes(self._download("GET", "/assets/export.xlsx", token=token, params=params))
+
+    def create_asset(self, token: str, request: AssetCreate) -> AssetDetail:
+        payload = self._request(
+            "POST", "/assets", token=token, json=request.model_dump(mode="json")
+        )
+        return AssetDetail.model_validate(payload)
+
+    def update_asset(self, token: str, asset_id: UUID, request: AssetUpdate) -> AssetDetail:
+        # Csak a megadott mező megy át: a többi nem változhat (a szerver így naplóz).
+        payload = self._request(
+            "PATCH",
+            f"/assets/{asset_id}",
+            token=token,
+            json=request.model_dump(mode="json", exclude_unset=True),
+        )
+        return AssetDetail.model_validate(payload)
+
+    def get_overview(self, token: str, period_id: UUID) -> PeriodOverview:
+        payload = self._request("GET", f"/periods/{period_id}/overview", token=token)
+        return PeriodOverview.model_validate(payload)
+
+    def download_report(self, token: str, period_id: UUID, zone_code: str, path: Path) -> None:
+        path.write_bytes(
+            self._download(
+                "GET",
+                f"/periods/{period_id}/report.xlsx",
+                token=token,
+                params={"zone_code": zone_code},
+            )
+        )
+
+    def print_labels(self, token: str, asset_ids: list[UUID], path: Path) -> None:
+        body = LabelRequest(asset_ids=asset_ids).model_dump(mode="json")
+        path.write_bytes(self._download("POST", "/labels", token=token, json=body))
+
+    def get_users(self, token: str) -> list[UserOut]:
+        payload = self._request("GET", "/users", token=token)
+        return [UserOut.model_validate(item) for item in payload]  # type: ignore[union-attr]
+
+    def create_user(self, token: str, request: UserCreate) -> UserOut:
+        payload = self._request("POST", "/users", token=token, json=request.model_dump(mode="json"))
+        return UserOut.model_validate(payload)
+
+    def update_user(self, token: str, user_id: UUID, request: UserUpdate) -> UserOut:
+        payload = self._request(
+            "PATCH",
+            f"/users/{user_id}",
+            token=token,
+            json=request.model_dump(mode="json", exclude_unset=True),
+        )
+        return UserOut.model_validate(payload)
 
     def get_asset(self, token: str, asset_id: UUID) -> AssetDetail:
         payload = self._request("GET", f"/assets/{asset_id}", token=token)
@@ -361,6 +444,7 @@ FAKE_ASSETS = [
         asset_type="Számítógép",
         responsible="Kovács Anna",
         status="ACTIVE",
+        gross_value=Decimal("412000"),
     ),
     AssetListItem(
         id=uuid4(),
@@ -389,6 +473,7 @@ FAKE_ASSETS = [
         asset_type="Egyéb",
         responsible="Nagy Béla",
         status="ACTIVE",
+        gross_value=Decimal("1850000"),
     ),
     AssetListItem(
         id=uuid4(),
@@ -452,6 +537,23 @@ class FakeApiClient:
                 closed_at=None,
             )
         ]
+        #: saját másolat, hogy az új és a módosított eszköz ne a modulszintű listát írja át
+        self._assets: list[AssetListItem] = list(FAKE_ASSETS)
+        demo_users: list[tuple[str, str, Role]] = [
+            ("admin", "Teszt Elek", "ADMIN"),
+            ("leltarozo", "Leltár Lenke", "LELTAROZO"),
+            ("olvaso", "Olvasó Olga", "OLVASO"),
+        ]
+        self._users = [
+            UserOut(
+                id=uuid4(),
+                email=f"{name}@leltariv.local",
+                display_name=display_name,
+                role=role,
+                is_active=True,
+            )
+            for name, display_name, role in demo_users
+        ]
         self._statuses: dict[UUID, str] = {asset.id: "ACTIVE" for asset in FAKE_ASSETS}
         self._histories: dict[UUID, list[HistoryEntry]] = {
             asset.id: [
@@ -484,45 +586,116 @@ class FakeApiClient:
             ZoneOut(id=2, code="262", name="Gépész Tanszék"),
         ]
 
-    def get_assets(
-        self,
-        token: str,
-        zone: str | None,
-        q: str | None,
-        page: int,
-        page_size: int,
-        main_only: bool = False,
-        multi_only: bool = False,
-        field: str = "mind",
-        asset_type_id: int | None = None,
-        room_id: UUID | None = None,
-        person_id: UUID | None = None,
-        status: str | None = None,
-    ) -> AssetPage:
+    def get_assets(self, token: str, filters: AssetFilter, page: int, page_size: int) -> AssetPage:
+        # Csak a körzet, az állapot és a keresőszó számít; a többi szűrő a szerveré.
         time.sleep(0.5)
-        items = []
-        for asset in FAKE_ASSETS:
-            cur_status = self._statuses.get(asset.id, "ACTIVE")
-            # Frissítjük a status mezőt a listaelemben
-            item = asset.model_copy(update={"status": cur_status})  # type: ignore
-            items.append(item)
-
-        if status:
-            items = [i for i in items if i.status == status]
-        if q:
-            items = [i for i in items if q.lower() in i.name.lower()]
-        if zone:
-            items = [i for i in items if i.zone_code == zone]
-        if main_only:
-            items = [i for i in items if i.sub_number == 0]
-        if multi_only:
-            items = [i for i in items if i.quantity > 1]
+        items = [
+            asset.model_copy(update={"status": self._statuses.get(asset.id, "ACTIVE")})
+            for asset in self._assets
+        ]
+        if filters.zone:
+            items = [i for i in items if i.zone_code == filters.zone]
+        if filters.status:
+            items = [i for i in items if i.status == filters.status]
+        if filters.q:
+            needle = filters.q.lower()
+            items = [i for i in items if needle in i.name.lower()]
 
         return AssetPage(items=items, total=len(items), page=page, page_size=page_size)
 
+    def export_assets(self, token: str, filters: AssetFilter, path: Path) -> None:
+        time.sleep(0.3)
+        path.write_bytes(b"PK fake eszkozlista.xlsx")
+
+    def create_asset(self, token: str, request: AssetCreate) -> AssetDetail:
+        time.sleep(0.3)
+        if any(
+            a.asset_number == request.asset_number and a.sub_number == request.sub_number
+            for a in self._assets
+        ):
+            raise ValueError("Ez az eszközszám és alszám már foglalt.")
+        asset_type = next(
+            (t.name for t in self._asset_types if t.id == request.asset_type_id), None
+        )
+        item = AssetListItem(
+            id=uuid4(),
+            asset_number=request.asset_number,
+            sub_number=request.sub_number,
+            name=request.name,
+            zone_code=request.zone_code,
+            inventory_number=request.inventory_number,
+            quantity=request.quantity,
+            activated_on=request.activated_on,
+            serial_number=request.serial_number,
+            asset_type=asset_type,
+            gross_value=request.gross_value,
+        )
+        self._assets.append(item)
+        self._statuses[item.id] = "ACTIVE"
+        return self.get_asset(token, item.id)
+
+    def update_asset(self, token: str, asset_id: UUID, request: AssetUpdate) -> AssetDetail:
+        time.sleep(0.3)
+        for i, asset in enumerate(self._assets):
+            if asset.id == asset_id:
+                self._assets[i] = asset.model_copy(update=request.model_dump(exclude_unset=True))
+                return self.get_asset(token, asset_id)
+        raise ValueError("A megadott eszköz nem található.")
+
+    def get_overview(self, token: str, period_id: UUID) -> PeriodOverview:
+        time.sleep(0.3)
+        period = next((p for p in self._periods if p.id == period_id), None)
+        if period is None:
+            raise ValueError("A megadott időszak nem található.")
+        zones = [
+            ZoneOverview(
+                zone_code=zone_code,
+                summary=self.get_comparison(token, period_id, zone_code).summary,
+                last_scan_at=datetime.now(UTC) if zone_code == "261" else None,
+            )
+            for zone_code in ("261", "262")
+        ]
+        return PeriodOverview(period=period, zones=zones)
+
+    def download_report(self, token: str, period_id: UUID, zone_code: str, path: Path) -> None:
+        time.sleep(0.3)
+        path.write_bytes(b"PK fake leltari-riport.xlsx")
+
+    def print_labels(self, token: str, asset_ids: list[UUID], path: Path) -> None:
+        time.sleep(0.3)
+        path.write_bytes(b"%PDF fake cimkek.pdf")
+
+    def get_users(self, token: str) -> list[UserOut]:
+        time.sleep(0.2)
+        return list(self._users)
+
+    def create_user(self, token: str, request: UserCreate) -> UserOut:
+        time.sleep(0.2)
+        email = request.email.lower()
+        if any(u.email == email for u in self._users):
+            raise ValueError("Ezzel az e-mail-címmel már van felhasználó.")
+        user = UserOut(
+            id=uuid4(),
+            email=email,
+            display_name=request.display_name,
+            role=request.role,
+            is_active=True,
+        )
+        self._users.append(user)
+        return user
+
+    def update_user(self, token: str, user_id: UUID, request: UserUpdate) -> UserOut:
+        time.sleep(0.2)
+        changes = request.model_dump(exclude_unset=True, exclude={"password"})
+        for i, user in enumerate(self._users):
+            if user.id == user_id:
+                self._users[i] = user.model_copy(update=changes)
+                return self._users[i]
+        raise ValueError("A megadott felhasználó nem található.")
+
     def get_asset(self, token: str, asset_id: UUID) -> AssetDetail:
         time.sleep(0.3)
-        item = next((i for i in FAKE_ASSETS if i.id == asset_id), None)
+        item = next((i for i in self._assets if i.id == asset_id), None)
         if item is None:
             raise ValueError("A megadott eszköz nem található.")
         cur_status = self._statuses.get(asset_id, "ACTIVE")
@@ -535,6 +708,8 @@ class FakeApiClient:
             quantity=item.quantity,
             activated_on=item.activated_on,
             serial_number=item.serial_number,
+            inventory_number=item.inventory_number,
+            gross_value=item.gross_value,
             codes=[],
             accessories=[],
             asset_type_id=1,
@@ -610,7 +785,7 @@ class FakeApiClient:
         if active_zone is None:
             raise ValueError("A megadott munkamenet nem található.")
 
-        asset = next((i for i in FAKE_ASSETS if i.inventory_number == raw_code), None)
+        asset = next((i for i in self._assets if i.inventory_number == raw_code), None)
         if asset is None:
             result, message = (
                 "UNKNOWN_CODE",

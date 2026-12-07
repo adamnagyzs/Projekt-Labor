@@ -4,6 +4,7 @@ import random
 from collections.abc import Callable
 from typing import Any
 
+from leltariv_contracts.filters import AssetFilter
 from PySide6.QtCore import QThreadPool, QTimer
 from PySide6.QtWidgets import QGroupBox, QLineEdit, QPushButton, QVBoxLayout
 
@@ -59,7 +60,7 @@ class ReaderSimulator(QGroupBox):
 
     def _fetch(self, zone: str, on_loaded) -> None:
         # Kötött metódus kell, nem lambda: csak így fut a válasz a felületi szálon.
-        worker = Worker(self.api.get_assets, self.token, zone, None, 1, 50)
+        worker = Worker(self.api.get_assets, self.token, AssetFilter(zone=zone), 1, 50)
         worker.signals.finished.connect(on_loaded)
         worker.signals.error.connect(self._on_load_error)
         QThreadPool.globalInstance().start(worker)
