@@ -149,6 +149,9 @@ def filter_conditions(session: Session, f: AssetFilter) -> list[ColumnElement[bo
 
         by_name = Asset.name_normalized.contains(normalize_text(f.q))
         by_code = Asset.id.in_(select(AssetCode.asset_id).where(*code_filters))
+        if f.field == "ESZKOZSZAM":
+            # Ha az eszközszám a leltári számmal egyezik, csak LELTARSZAM kód készül hozzá.
+            by_code = or_(by_code, Asset.asset_number.contains(normalize_code(f.q)))
         conditions.append({"mind": or_(by_name, by_code), "nev": by_name}.get(f.field, by_code))
 
     if f.period_result is not None:
