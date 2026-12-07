@@ -16,8 +16,8 @@ from collections import deque
 from dataclasses import dataclass
 from uuid import UUID
 
-from PySide6.QtCore import Qt, QThreadPool
-from PySide6.QtGui import QFont, QKeySequence, QPalette, QShortcut
+from PySide6.QtCore import QEvent, QObject, Qt, QThreadPool
+from PySide6.QtGui import QFont, QKeyEvent, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -131,6 +131,7 @@ class ScanningPage(QWidget):
         self.scan_input.setPlaceholderText("Olvasd be a kódot, vagy írd be és nyomj Entert")
         self.scan_input.setFont(QFont(self.font().family(), 18))
         self.scan_input.returnPressed.connect(self.on_enter)
+        self.scan_input.installEventFilter(self)
         # A darabszámot a beolvasás előtt lehet megadni, így az olvasó Entere után nem kell
         # még egy ablak. Minden beolvasás után visszaáll 1-re.
         self.quantity_input = QSpinBox()
@@ -271,6 +272,19 @@ class ScanningPage(QWidget):
         )
         self.quantity_input.setValue(1)
         self._send_next()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        # A beolvasómező a Ctrl+Z-t a saját szövegére foglalná le, így a visszavonás épp ott
+        # nem működne, ahol beolvasás közben a fókusz van. Átengedjük a lap gyorsbillentyűjének.
+        if (
+            watched is self.scan_input
+            and event.type() == QEvent.Type.ShortcutOverride
+            and isinstance(event, QKeyEvent)
+            and event.matches(QKeySequence.StandardKey.Undo)
+        ):
+            event.ignore()
+            return True
+        return super().eventFilter(watched, event)
 
     def undo_selected(self) -> None:
         if self.session is None or self.closing:

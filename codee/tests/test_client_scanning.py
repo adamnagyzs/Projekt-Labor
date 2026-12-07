@@ -211,3 +211,19 @@ def test_finish_closes_after_queue_drains(qtbot: QtBot) -> None:
     qtbot.waitUntil(lambda: page.session is None)
     assert api.closed
     assert [sent[0] for sent in api.sent] == ["111"]
+
+
+def test_ctrl_z_in_scan_field_undoes_last_scan(qtbot: QtBot) -> None:
+    api = CountingApi(result="FOUND")
+    page = started_page(qtbot, api)
+    page.activateWindow()
+    qtbot.waitUntil(page.isActiveWindow)
+    scan(qtbot, page, "000")
+    qtbot.waitUntil(lambda: page.recent.count() == 1)
+    first_id = page.recent.item(0).data(Qt.ItemDataRole.UserRole)
+
+    page.scan_input.setFocus()
+    qtbot.keyClick(page.scan_input, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+
+    qtbot.waitUntil(lambda: len(api.sent) == 2)
+    assert api.sent[1] == ("undo", first_id)
