@@ -5,6 +5,15 @@ from typing import Any
 
 from PySide6.QtCore import QObject, QRunnable, Signal, Slot
 
+from leltariv_client.errors import SessionExpiredError, user_message
+
+
+class SessionSignals(QObject):
+    expired = Signal()
+
+
+session_signals = SessionSignals()
+
 
 class WorkerSignals(QObject):
     finished = Signal(object)
@@ -25,7 +34,9 @@ class Worker(QRunnable):
             result = self.fn(*self.args, **self.kwargs)
         except Exception as e:
             traceback.print_exc()
-            self._emit(self.signals.error, str(e))
+            if isinstance(e, SessionExpiredError):
+                session_signals.expired.emit()
+            self._emit(self.signals.error, user_message(e))
         else:
             self._emit(self.signals.finished, result)
 

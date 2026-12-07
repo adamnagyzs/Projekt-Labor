@@ -86,6 +86,17 @@ felhasználókat e-mail-címmel és jelszóval.
 Elgépelt jelszó után az ablak visszajön, újra lehet próbálni. A kliens megjegyzi a címet és az
 e-mailt, a jelszót nem.
 
+### A 11–12. funkciók kipróbálása
+
+1. Belépés `olvaso@leltariv.local`-lal: az adatlapon nincs „Szerkesztés…” és „Állapot
+   módosítása…” gomb, az Adminisztráció oldal nem látszik.
+2. Belépés `admin@leltariv.local`-lal: Adminisztráció → Felhasználók → „Új felhasználó…”, majd
+   a kijelölt felhasználó letiltása. A letiltott felhasználó nem tud belépni.
+3. Egy eszköz adatlapja → „Szerkesztés…” → a darabszám átírása. Az Előzményekben megjelenik:
+   „Darabszám: 1 → 2”.
+4. A leltári riport: a böngészőben `http://127.0.0.1:8000/docs` → `GET /periods/{id}/report.xlsx`,
+   vagy a kliens Riportok oldalán.
+
 ## 3. Kézzel, lépésenként
 
 Csak akkor kell, ha egy lépést külön akarsz futtatni (például hibakereséskor). Ugyanaz, mint amit a
@@ -260,6 +271,10 @@ végén mindent visszagörgetnek.
 | a szerver első kérése, vagy a seed eleje percekig áll | a `.env` `DATABASE_URL`-jében `localhost` van | írd át `127.0.0.1`-re (Windowson a localhost előbb IPv6-on próbál) |
 | a kliensben minden kérés kb. 2 másodperc | a bejelentkezésnél `localhost` a szerver címe | írd át `http://127.0.0.1:8000`-ra; megmarad |
 | „Érvénytelen vagy lejárt token.” | a belépés 1 óráig érvényes | zárd be a klienst és lépj be újra |
+| „Hibás e-mail-cím vagy jelszó.”, pedig a `.env` jelszavát írtad | az adatbázis a 11–12. alkalom előttről való, a felhasználóknak még nincs jelszava | `uv run python scripts/seed.py` (az indító magától is lefuttatja) |
+| „A felhasználó le van tiltva.” | egy rendszergazda letiltotta | Adminisztráció → Felhasználók → Engedélyezés, rendszergazdaként |
+| „Ehhez nincs jogosultságod.” | a szerepkör nem engedi a műveletet | a README táblázata szerint másik felhasználóval |
+| „A szerver nem érhető el, fut az indító?” | a szerver nem fut, vagy rossz a cím | indítsd el az indítót; a cím `http://127.0.0.1:8000` |
 | „A szerver nem válaszolt időben”, vagy a 8000-es port foglalt | egy korábbi szerver még fut | lent |
 | a pgAdmin konténer újraindul körbe | `.local` végű `PGADMIN_EMAIL` | maradjon a mintabeli `admin@leltariv.hu` |
 | az 5432-es port foglalt | fut egy helyi PostgreSQL | a `.env`-ben `POSTGRES_PORT` és a `DATABASE_URL` portja legyen ugyanaz a szabad port |
