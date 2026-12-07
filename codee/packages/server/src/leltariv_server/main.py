@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from leltariv_infrastructure.db.session import READ_ONLY
 from leltariv_infrastructure.db.snapshot_db import is_missing_database
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DataError, DBAPIError
 
 from leltariv_server.api.asset_edits import router as asset_edits_router
 from leltariv_server.api.asset_types import router as asset_types_router
@@ -28,6 +28,7 @@ from leltariv_server.dependencies import READ_ONLY_DETAIL
 #: a Postgres hibakódja, ha csak olvasható tranzakcióban írnának
 READ_ONLY_SQLSTATE = "25006"
 UNEXPECTED_DETAIL = "Váratlan hiba történt, próbáld újra."
+INVALID_VALUE_DETAIL = "Érvénytelen érték: túl nagy szám vagy nem megengedett karakter."
 
 app = FastAPI(
     title="Leltárív API",
@@ -60,6 +61,9 @@ async def database_error(_request: Request, exc: DBAPIError) -> JSONResponse:
     """A csak olvasható példányon az írás érthető 409, nem 500; minden más hiba marad 500."""
     if getattr(exc.orig, "sqlstate", None) == READ_ONLY_SQLSTATE:
         return JSONResponse(status_code=409, content={"detail": READ_ONLY_DETAIL})
+    if isinstance(exc, DataError):
+        # pl. NUL bájt a szövegben vagy az oszlopba nem férő szám: a kérés hibás, nem a szerver
+        return JSONResponse(status_code=422, content={"detail": INVALID_VALUE_DETAIL})
     if READ_ONLY and is_missing_database(exc):
         return JSONResponse(
             status_code=503,

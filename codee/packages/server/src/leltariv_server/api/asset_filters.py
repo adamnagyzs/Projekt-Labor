@@ -140,18 +140,20 @@ def filter_conditions(session: Session, f: AssetFilter) -> list[ColumnElement[bo
 
     if f.q:
         code_filters: list[ColumnElement[bool]] = [
-            AssetCode.code_normalized.contains(normalize_code(f.q))
+            AssetCode.code_normalized.contains(normalize_code(f.q), autoescape=True)
         ]
         if zone is not None:
             code_filters.append(AssetCode.zone_id == zone.id)
         if f.field not in ("mind", "nev"):
             code_filters.append(AssetCode.code_type == f.field)
 
-        by_name = Asset.name_normalized.contains(normalize_text(f.q))
+        by_name = Asset.name_normalized.contains(normalize_text(f.q), autoescape=True)
         by_code = Asset.id.in_(select(AssetCode.asset_id).where(*code_filters))
         if f.field == "ESZKOZSZAM":
             # Ha az eszközszám a leltári számmal egyezik, csak LELTARSZAM kód készül hozzá.
-            by_code = or_(by_code, Asset.asset_number.contains(normalize_code(f.q)))
+            by_code = or_(
+                by_code, Asset.asset_number.contains(normalize_code(f.q), autoescape=True)
+            )
         conditions.append({"mind": or_(by_name, by_code), "nev": by_name}.get(f.field, by_code))
 
     if f.period_result is not None:

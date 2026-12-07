@@ -1,16 +1,21 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 from decimal import Decimal
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from leltariv_contracts.assets import AssetCreate, AssetUpdate
+from leltariv_contracts.filters import AssetFilter
 from leltariv_infrastructure.db.models import AppUser, AssetEdit, InventorySession
 from leltariv_server.api.asset_edits import CODE_TAKEN, NUMBER_TAKEN, create_asset, update_asset
+from leltariv_server.api.assets import list_assets
 from leltariv_server.api.history import get_asset_history
+from leltariv_server.main import database_error
 from leltariv_server.services.comparison import build_comparison
 from sqlalchemy import select
+from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 
 from tests import test_db_rules
@@ -97,3 +102,37 @@ def test_edit_after_close_keeps_closed_result(db: Session, user: AppUser) -> Non
     after = build_comparison(db, current, home)
     assert after.summary == before.summary
     assert [(r.asset.id, r.expected, r.category) for r in after.rows] == [(chairs.id, 3, "FOUND")]
+
+
+def test_bad_input_is_not_a_server_error(db: Session, user: AppUser) -> None:
+    home = zone(db)
+    with pytest.raises(HTTPException) as error:
+        create_asset(
+            new_asset(home.code, "88880101").model_copy(update={"asset_type_id": 999999}), user, db
+        )
+    assert error.value.status_code == 404
+
+    huge = new_asset(home.code, "88880102").model_copy(update={"gross_value": Decimal("1e30")})
+    with pytest.raises(DataError) as data_error:
+        create_asset(huge, user, db)
+    db.rollback()
+    assert (
+        asyncio.run(database_error(Request({"type": "http"}), data_error.value)).status_code == 422
+    )
+
+
+def test_search_wildcards_are_literal(db: Session, user: AppUser) -> None:
+    home = zone(db)
+    percent, _ = asset(db, home), asset(db, home)
+    percent.name, percent.name_normalized = "50% kedvezmény", "50% kedvezmeny"
+    db.flush()
+    for q in ("%", "_"):
+        page = list_assets(
+            filters=AssetFilter(zone=home.code, q=q, field="nev"),
+            page=1,
+            page_size=100,
+            _current_user=user,
+            session=db,
+        )
+        expected: set[str] = {percent.asset_number} if q == "%" else set()
+        assert {item.asset_number for item in page.items} == expected

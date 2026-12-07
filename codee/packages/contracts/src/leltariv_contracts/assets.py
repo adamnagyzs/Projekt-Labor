@@ -1,11 +1,14 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 CodeType = Literal["LELTARSZAM", "ESZKOZSZAM", "GYARI_SZAM", "SAJAT_CIMKE"]
+
+#: A két végéről levágott szöveg: a csak szóközből álló érték így üres, tehát hibás.
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 SearchField = Literal["mind", "nev", "LELTARSZAM", "ESZKOZSZAM", "GYARI_SZAM"]
 
@@ -86,7 +89,7 @@ class AssetDetail(BaseModel):
 class AssetCreate(BaseModel):
     asset_number: str = Field(min_length=1, max_length=20, pattern=r"^\d+$")
     sub_number: int = Field(default=0, ge=0)
-    name: str = Field(min_length=1, max_length=200)
+    name: Name
     zone_code: str = Field(min_length=1)
     quantity: int = Field(default=1, ge=1)
     inventory_number: str | None = Field(default=None, max_length=30)
@@ -100,11 +103,19 @@ EditField = Literal["name", "quantity", "serial_number", "activated_on", "gross_
 
 
 class AssetUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=200)
+    name: Name | None = None
     quantity: int | None = Field(default=None, ge=1)
     serial_number: str | None = Field(default=None, max_length=100)
     activated_on: date | None = None
     gross_value: Decimal | None = Field(default=None, ge=0)
+
+    @field_validator("name", "quantity")
+    @classmethod
+    def not_null(cls, value: object) -> object:
+        """A név és a mennyiség kihagyható, de null nem lehet: az oszlop kötelező."""
+        if value is None:
+            raise ValueError("nem lehet üres")
+        return value
 
 
 class AssetTypeOut(BaseModel):
@@ -128,7 +139,7 @@ class StatusChangeCreate(BaseModel):
     """Állapotváltás kérése. Az indoklás kötelező: a történetben ez magyarázza a váltást."""
 
     status: AssetStatus
-    reason: str = Field(min_length=1, max_length=500)
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
 
 class StatusChangeOut(BaseModel):
