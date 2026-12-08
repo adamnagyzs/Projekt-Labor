@@ -11,7 +11,14 @@ from leltariv_infrastructure.asset_import import (
     new_asset_code,
     serial_number_can_be_code,
 )
-from leltariv_infrastructure.db.models import AppUser, Asset, AssetCode, AssetEdit, InventoryZone
+from leltariv_infrastructure.db.models import (
+    AppUser,
+    Asset,
+    AssetCode,
+    AssetEdit,
+    AssetType,
+    InventoryZone,
+)
 from leltariv_infrastructure.db.session import get_db_session
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -56,6 +63,10 @@ def create_asset(
     if zone is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="A megadott körzet nem található."
+        )
+    if request.asset_type_id is not None and session.get(AssetType, request.asset_type_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="A megadott típus nem található."
         )
 
     asset = Asset(

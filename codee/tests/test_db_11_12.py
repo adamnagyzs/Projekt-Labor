@@ -124,3 +124,25 @@ def test_period_result_filter(db: Session, user: AppUser) -> None:
     with pytest.raises(HTTPException) as error:
         numbers(db, user, f.model_copy(update={"period_id": None}))
     assert error.value.status_code == 422
+
+
+def test_asset_number_search_without_own_code(db: Session, user: AppUser) -> None:
+    home = zone(db)
+    item = asset(db, home)
+    db.add(
+        AssetCode(
+            asset_id=item.id,
+            zone_id=home.id,
+            code=item.asset_number,
+            code_normalized=item.asset_number,
+            code_type="LELTARSZAM",
+            is_primary=True,
+        )
+    )
+    db.flush()
+
+    for field in ("ESZKOZSZAM", "LELTARSZAM", "mind"):
+        found = AssetFilter(zone=home.code, q=item.asset_number, field=field)
+        assert numbers(db, user, found) == {item.asset_number}
+    by_serial = AssetFilter(zone=home.code, q=item.asset_number, field="GYARI_SZAM")
+    assert numbers(db, user, by_serial) == set()

@@ -3,7 +3,14 @@ from uuid import uuid4
 
 import pytest
 from leltariv_contracts import AssetDetail, AssetPage, LoginResponse, ScanCreate, ScanOut
-from leltariv_contracts.assets import AssetCodeOut, AssetListItem
+from leltariv_contracts.assets import (
+    AssetCodeOut,
+    AssetCreate,
+    AssetListItem,
+    AssetUpdate,
+    StatusChangeCreate,
+)
+from leltariv_contracts.auth import UserCreate, UserUpdate
 from pydantic import ValidationError
 
 
@@ -138,3 +145,19 @@ def test_user_update_keeps_only_what_was_sent() -> None:
     from leltariv_contracts.auth import UserUpdate
 
     assert UserUpdate(is_active=False).model_dump(exclude_unset=True) == {"is_active": False}
+
+
+def test_blank_text_is_rejected() -> None:
+    for bad in (
+        lambda: AssetCreate(asset_number="1", name="   ", zone_code="262"),
+        lambda: AssetUpdate(name="   "),
+        lambda: AssetUpdate(name=None),
+        lambda: AssetUpdate(quantity=None),
+        lambda: StatusChangeCreate(status="LOST", reason="   "),
+        lambda: UserCreate(email="a@b.hu", display_name=" ", role="OLVASO", password="0123456789"),
+        lambda: UserUpdate(display_name="  "),
+    ):
+        with pytest.raises(ValidationError):
+            bad()
+    assert AssetUpdate().model_dump(exclude_unset=True) == {}
+    assert StatusChangeCreate(status="LOST", reason=" eltűnt ").reason == "eltűnt"
